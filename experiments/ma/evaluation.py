@@ -69,8 +69,13 @@ class MaRankingEvaluator(RankingEvaluator):
         for route, batch in zip(routes, batches):
             if route.batch is None or route.batch.order_numbers != batch.order_numbers:
                 raise ValueError("route and batch disagree")
-            if not set(p.pick_node for p in batch.pick_positions) <= set(route.item_sequence):
-                raise ValueError("route omits a pick location")
+            # item_sequence is per pick position; consecutive positions at
+            # one location represent a single physical visit.
+            visited = tuple(node for i, node in enumerate(route.item_sequence)
+                            if i == 0 or node != route.item_sequence[i - 1])
+            needed = {p.pick_node for p in batch.pick_positions}
+            if len(visited) != len(set(visited)) or set(visited) != needed:
+                raise ValueError("route must visit each picked location exactly once")
 
         jobs = scheduling.jobs
         if Counter(r.batch.order_numbers for r in routes) != Counter(

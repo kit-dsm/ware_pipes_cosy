@@ -39,7 +39,10 @@ class MaRunner(PipelineRunner):
                                setup_seconds, cart_capacity)
 
     def discover_instances(self):
-        return [(self.instances_dir.name.replace(",", "_"), [self.instances_dir])]
+        path = self.instances_dir.resolve()
+        source_id = hashlib.sha256(str(path).encode()).hexdigest()[:10]
+        name = f"{path.parent.name}_{path.name}_{source_id}".replace(",", "_")
+        return [(name, [path])]
 
     def load_domain(self, instance_name, file_paths):
         return self.loader.load(file_paths[0])

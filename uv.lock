@@ -2143,7 +2143,7 @@ wheels = [
 [[package]]
 name = "ware-ops-algos"
 version = "0.2.0"
-source = { git = "https://github.com/kit-dsm/ware_ops_algos.git?branch=main#4e697c465a3ef27adeba3ad7377e83d4aa139971" }
+source = { git = "https://github.com/kit-dsm/ware_ops_algos.git?branch=codex%2Fma-clean-pipeline#e383aea718bd58f3107cb058faf3fc705b328802" }
 dependencies = [
     { name = "alns" },
     { name = "gurobipy" },
@@ -2214,7 +2214,7 @@ requires-dist = [
     { name = "sphinx-copybutton", marker = "extra == 'docs'" },
     { name = "sphinx-design", marker = "extra == 'docs'" },
     { name = "tqdm", marker = "extra == 'eval'" },
-    { name = "ware-ops-algos", git = "https://github.com/kit-dsm/ware_ops_algos.git?branch=main" },
+    { name = "ware-ops-algos", git = "https://github.com/kit-dsm/ware_ops_algos.git?branch=codex%2Fma-clean-pipeline" },
 ]
 provides-extras = ["dev", "eval", "docs"]
 
