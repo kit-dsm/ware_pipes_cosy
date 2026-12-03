@@ -11,7 +11,11 @@ dependencies = [
     "ware_ops_algos",
     "cosy-luigi",
     "luigi",
-    "pandas"
+    "pandas",
+    "networkx",
+    "numpy",
+    "openpyxl",
+    "scipy"
 ]
 
 [tool.uv.sources]

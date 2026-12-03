@@ -682,11 +682,14 @@ class ResultAggregationDueDate(AbstractResultAggregation):
         summary["on_time_rate"] = float(due_eval["on_time"].mean() * 100.0)
         summary["avg_lateness"] = float(due_eval["lateness"].mean())
         summary["avg_tardiness"] = float(due_eval["tardiness"].mean())
+        summary["total_tardiness"] = float(due_eval["tardiness"].sum())
         summary["max_lateness"] = float(due_eval["lateness"].max())
         summary["max_tardiness"] = float(due_eval["tardiness"].max())
 
         df_jobs = self._scheduled_jobs_to_frame(scheduled_jobs)
         summary["makespan"] = float(df_jobs["end_time"].max())
+        summary["total_time"] = float(
+            (df_jobs["end_time"] - df_jobs["start_time"]).sum())
         summary["picker_processing_time"] = {
             str(k): float(v) for k, v in df_jobs.groupby("picker_id")["processing_time"].sum().to_dict().items()
         }

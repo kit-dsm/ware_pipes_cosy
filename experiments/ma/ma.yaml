@@ -1,0 +1,65 @@
+name: ma
+problem_class: OBSRP
+objective: comprehensive
+
+layout:
+  type: unconventional
+  objects:
+    - name: LayoutParams
+      features:
+        - name: start_node
+        - name: end_node
+        - name: closest_node_to_start
+        - name: min_aisle_position
+        - name: max_aisle_position
+    - name: LayoutNetwork
+      features:
+        - name: graph
+        - name: distance_matrix
+        - name: predecessor_matrix
+
+articles:
+  type: standard
+  objects:
+    - name: Article
+      features:
+        - name: article_id
+
+orders:
+  type: standard
+  objects:
+    - name: Order
+      features:
+        - name: order_id
+        - name: due_date
+        - name: order_date
+      objects:
+        - name: OrderPosition
+          features:
+            - name: amount
+            - name: article_id
+
+resources:
+  type: human
+  objects:
+    - name: Resource
+      type: human
+      features:
+        - name: speed
+        - name: time_per_pick
+        - name: tour_setup_time
+      objects:
+        - name: PickCart
+          type: manual
+          features:
+            - name: capacities
+            - name: dimensions_type
+              value: [orders]
+
+storage:
+  type: scattered
+  objects:
+    - name: StorageLocations
+      features:
+        - name: amount
+        - name: article_id

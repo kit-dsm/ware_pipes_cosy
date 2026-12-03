@@ -47,11 +47,20 @@ class TardinessMetric(Metric):
         return math.inf
 
 
+class ComprehensiveMetric(Metric):
+    name = "comprehensive"
+
+    def compute(self, summary: Dict) -> float:
+        return (float(summary["total_time"]) + float(summary["makespan"])
+                + float(summary["total_tardiness"]))
+
+
 OBJECTIVE_TO_METRIC: dict[str, type[Metric]] = {
     "distance": DistanceMetric,
     "makespan": MakespanMetric,
     "completion_time": MakespanMetric,
     "tardiness": TardinessMetric,
+    "comprehensive": ComprehensiveMetric,
 }
 
 
@@ -81,12 +90,18 @@ class RankingEvaluator:
 
     def evaluate(self) -> pd.DataFrame:
         results = []
+        invalid = []
 
         summary_files = sorted(self.output_dir.rglob("*summary.json"))
 
         for file in summary_files:
             summary = load_json(str(file))
-            value = self.metric.compute(summary)
+            try:
+                value = self.evaluate_summary(summary)
+            except ValueError as exc:
+                invalid.append({"summary_path": str(file.relative_to(self.output_dir)),
+                                "reason": str(exc)})
+                continue
 
             pipeline_id = self._pipeline_id(summary)
 
@@ -105,6 +120,8 @@ class RankingEvaluator:
                 }
             )
 
+        if invalid:
+            pd.DataFrame(invalid).to_csv(self.output_dir / "invalid_candidates.csv", index=False)
         if not results:
             print(f"No results found in {self.output_dir}")
             return pd.DataFrame()
@@ -134,6 +151,10 @@ class RankingEvaluator:
 
         self.df_result = df
         return df
+
+    def evaluate_summary(self, summary: Dict) -> float:
+        """An experiment may validate stage artifacts before scoring."""
+        return self.metric.compute(summary)
 
     def _validate_objective(self) -> None:
         if self.problem_class not in self.taxonomy:
