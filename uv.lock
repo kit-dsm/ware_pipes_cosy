@@ -313,18 +313,15 @@ wheels = [
 
 [[package]]
 name = "cosy-luigi"
-version = "0.0.1.dev18"
-source = { url = "https://github.com/cls-python/cosy-luigi/releases/download/nightly/cosy_luigi-nightly.tar.gz" }
+version = "0.0.1.dev14"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "combinatory-synthesizer" },
     { name = "luigi" },
 ]
-sdist = { hash = "sha256:6e4890f2fc7374225062685e8ae1df32ac18d58133d96765e032eba20758fe57" }
-
-[package.metadata]
-requires-dist = [
-    { name = "combinatory-synthesizer", specifier = "==0.0.1.dev29" },
-    { name = "luigi", specifier = "==3.8.0" },
+sdist = { url = "https://files.pythonhosted.org/packages/09/6c/c97cd06493d5ae968ae4611232fa7715e594e7f696918e4e671e360759d1/cosy_luigi-0.0.1.dev14.tar.gz", hash = "sha256:d102e47d6980310b139c9d7538f06efc635a13157463f1f9f32c0052e0066713", size = 383026, upload-time = "2026-06-03T14:18:02.206Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f1/1d/84e42bcebbfe6d1590b6fcd821fa2ab3a075432f418409725f13f5e39d02/cosy_luigi-0.0.1.dev14-py3-none-any.whl", hash = "sha256:8452ce0c72e56a298749d6d638a17b05a753f7414571783bc28a338fcc046dd0", size = 15193, upload-time = "2026-06-03T14:18:01.056Z" },
 ]
 
 [[package]]
@@ -1507,6 +1504,21 @@ wheels = [
 ]
 
 [[package]]
+name = "pyarrow"
+version = "25.0.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3d/e3/27f57f80141379d60defe6703eb50a707325706f07fedfd1312c7a751995/pyarrow-25.0.1.tar.gz", hash = "sha256:9150a83248bfed9813ea3c3af74c3856c1984d444aa28e58bf7733b9750ddf6a", size = 1201653, upload-time = "2026-08-10T12:40:53.904Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cc/8d/8f271a7a034c834910ec925d56fa4b29733b1380f5289419f5aaa3b02777/pyarrow-25.0.1-cp313-cp313-macosx_12_0_arm64.whl", hash = "sha256:c7c534ec03c358a76ea3e505e74c1b6aef290af90c444dfd092dbfe23e755b85", size = 35855328, upload-time = "2026-08-10T12:38:45.489Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/cd/5bac242f4e841b9971d5eb94fdfe2577e2b70be983e27401e72055786037/pyarrow-25.0.1-cp313-cp313-macosx_12_0_x86_64.whl", hash = "sha256:dda9470024204d7bbf2042b47c6e8a0e47a3eeb8e34405882dfaea6577e0c153", size = 37622415, upload-time = "2026-08-10T12:38:51.107Z" },
+    { url = "https://files.pythonhosted.org/packages/63/1f/96d03b4e1506524f7087adb0fd6b2f69f0c9c7aaff1ec36d8030082e15a5/pyarrow-25.0.1-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:44a9120ce5bd81936b8ab9a88076e3fd47c2c6838e0e43630fed83626aca81d9", size = 46813813, upload-time = "2026-08-10T12:38:57.773Z" },
+    { url = "https://files.pythonhosted.org/packages/98/d6/33a411115b61dbfc16ad6ad73e71730f6fea654ee3667673bc53ab0e2fe7/pyarrow-25.0.1-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:0befcf816e45a1af33ac775a9970b749e4868a230c7372f0ae5e932bee27039f", size = 50104452, upload-time = "2026-08-10T12:39:04.579Z" },
+    { url = "https://files.pythonhosted.org/packages/33/ae/b1b97c9ca87f9f9ddbb5230c798df94eccce61bd79b9b45458c69a478588/pyarrow-25.0.1-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:3f89685964f46e4216103c75483aac0c0692a5f72212d7ca835adba5ede56ce3", size = 49951343, upload-time = "2026-08-10T12:39:11.8Z" },
+    { url = "https://files.pythonhosted.org/packages/98/9e/a112df5cfd5a68cb1d9fc31cfe38c28d5aec9f10865ce37ecef2e4450873/pyarrow-25.0.1-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:6943e2fe7954d29d84de45d29d34c8dc36ce96570e67d89aa9976e650a4a9138", size = 53144784, upload-time = "2026-08-10T12:39:20.503Z" },
+    { url = "https://files.pythonhosted.org/packages/31/24/97e8bd98f1e3b07e2ba08bcdff690674fbe16d69a7d2712cc3884665e615/pyarrow-25.0.1-cp313-cp313-win_amd64.whl", hash = "sha256:31e49a7888fcdf3a835da33ae777f6bb9a866334e5a789282fc26dcf426f7f15", size = 27870159, upload-time = "2026-08-10T12:39:26.161Z" },
+]
+
+[[package]]
 name = "pycparser"
 version = "3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2163,13 +2175,14 @@ eval = [
     { name = "jinja2" },
     { name = "jupyter" },
     { name = "orjson" },
+    { name = "pyarrow" },
     { name = "seaborn" },
     { name = "tqdm" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "cosy-luigi", url = "https://github.com/cls-python/cosy-luigi/releases/download/nightly/cosy_luigi-nightly.tar.gz" },
+    { name = "cosy-luigi" },
     { name = "furo", marker = "extra == 'docs'" },
     { name = "jinja2", marker = "extra == 'eval'" },
     { name = "jupyter", marker = "extra == 'eval'" },
@@ -2178,6 +2191,7 @@ requires-dist = [
     { name = "nbsphinx", marker = "extra == 'docs'" },
     { name = "orjson", marker = "extra == 'eval'" },
     { name = "pandas" },
+    { name = "pyarrow", marker = "extra == 'eval'" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "seaborn", marker = "extra == 'eval'" },
     { name = "sphinx", marker = "extra == 'docs'" },

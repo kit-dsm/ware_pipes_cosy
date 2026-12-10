@@ -7,8 +7,8 @@ class ExactSolving(PickerRouting):
     algo_cls = ExactTSPRoutingDistance
 
     def _get_inited_router(self):
-        resources = self._load_resources()
-        layout = self._load_layout()
+        resources = self.load("instance", "resources")
+        layout = self.load("instance", "layout")
         layout_network = layout.layout_network
 
 

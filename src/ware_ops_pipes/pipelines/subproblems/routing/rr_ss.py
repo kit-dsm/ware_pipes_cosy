@@ -7,9 +7,9 @@ class RatliffRosenthalNF(CombinedIAR):
     algo_cls = RatliffRosenthalScatteredRouting
 
     def _get_inited_router(self):
-        resources = self._load_resources()
-        storage_locations = self._load_storage()
-        layout = self._load_layout()
+        resources = self.load("instance", "resources")
+        storage_locations = self.load("instance", "storage")
+        layout = self.load("instance", "layout")
         graph_params = layout.graph_data
         layout_network = layout.layout_network
 

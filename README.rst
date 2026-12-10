@@ -100,40 +100,77 @@ The ``-e`` flag installs both packages in editable mode, allowing you to make ch
 Running Experiments
 -------------------
 
-Experiment scripts to reproduce the results in
-"Warehouse-Aware Design of Algorithmic Pipelines for Decision-Making in Warehouse Operations" are located in the ``experiments/`` folder:
-
-.. code-block:: text
-
-   experiments/
-   ├── evaluation/
-   │   ├── plots/
-   │   ├── df_results.pkl
-   │   ├── result_evaluation.ipynb
-   │   └── runtimes_evaluation.py
-   └── output/
-       ├── run_foodmart.py
-       ├── run_foodmart.sh
-       ├── run_hessler_irnich.py
-       ├── run_hessler_irnich.sh
-       ├── run_iopvrp.py
-       └── run_iopvrp.sh
+Experiment runners are in ``experiments/``. Their raw Luigi outputs are written
+to ``experiments/output/``. Result loading and preparation are available as
+``ware_ops_pipes.benchmark_results``; the dashboard's static files are in
+``site/``.
 
 **Running an experiment:**
 
 .. code-block:: bash
 
-   # Run directly with Python
-   python experiments/output/run_foodmart.py
+   uv run python experiments/run_foodmart.py
 
-   # Or use the shell script
-   bash experiments/output/run_foodmart.sh
+``PipelineRunner(space, strategy, evaluator).run()`` is the reusable per-instance
+interface. Warehouse experiments use ``WarehouseBenchmark`` to configure the
+instance, choose a metric, and report only evaluated pipelines. The search
+strategy receives the synthesized candidates and evaluator; exhaustive search
+is the default. For Bayesian search, including replay from existing summaries:
+
+.. code-block:: bash
+
+   uv run python experiments/run_hessler_irnich_bo.py HennWaescherUniform --budget 10
+   uv run python experiments/run_hessler_irnich_bo.py HennWaescherUniform --budget 10 --replay
+
+``--replay`` reads local ``summary.json`` files produced by the current pipeline
+version. It cannot read the release Parquet asset directly. To compare BO with
+random search against the best released result on each instance, use the
+offline evaluator (``--extra eval`` installs the Parquet reader):
+
+BO replay writes ``search_trajectory_bo_*.csv`` and a separate BO ranking in
+each instance's output folder, leaving the exhaustive ranking intact.
+
+.. code-block:: bash
+
+   uv run --extra eval python experiments/evaluation/bo_evaluation.py \
+     --asset experiments/evaluation/benchmark-results.parquet \
+     --instance-set HennWaescherUniform --ia-fingerprint c6690707aec8 \
+     --max-budget 10 --seeds 20
+
+It writes per-instance trajectories and a budget summary to
+``experiments/evaluation/bo_replay_comparison*.csv``. The fingerprint selects
+one coherent algorithm version from this release. For another release or code
+version, inspect ``item_assignment_algo_fingerprint`` and choose the matching
+version; instances with conflicting values for the same strategy are excluded.
 
 **Evaluating results:**
 
-Experiment results are saved to ``experiments/output/``.
-Use the Jupyter notebook in ``experiments/evaluation/result_evaluation.ipynb`` to analyze.
-We provide a pickled dataframe of the results from the paper which are stored in ``experiments/evaluation/df_results.pkl``.
+Download ``benchmark-results.parquet`` from the ``benchmark-results`` GitHub
+release for analysis. It contains one row per instance and pipeline version,
+including instance characteristics and loader timing when recorded by the
+benchmark. Older rows retain null values for fields that were not recorded.
+Nested algorithm configuration values are JSON strings.
+
+.. code-block:: bash
+
+   gh release download benchmark-results --pattern benchmark-results.parquet
+
+.. code-block:: python
+
+   from pathlib import Path
+   from ware_ops_pipes.benchmark_results import read_results
+
+   results = read_results(Path("benchmark-results.parquet"))
+   print(results.groupby("instance_set")["total_distance"].mean())
+
+The package also exposes ``load_new_results``, ``merge_results`` and
+``postprocess`` for analysis of local summaries. To rebuild the dashboard from
+the downloaded release asset, run:
+
+.. code-block:: bash
+
+   uv run --extra eval python -m ware_ops_pipes.benchmark_results.cli build-site \
+     --input benchmark-results.parquet --output site/data
 
 Benchmark sampling and publication
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -182,8 +219,9 @@ merging new rows, so publishing one set does not remove results for other sets.
 Cache assets are keyed by the cohort-file hash. After all selected shards
 succeed, superseded assets are removed only for those completed sets, including
 the corresponding assets from the legacy ``cache`` release. The rolling
-``benchmark-results.tar.gz`` asset is replaced only after the result dataframe
-and website data have both been built successfully.
+``benchmark-results.parquet`` asset is replaced only after the result dataframe
+and website data have both been built successfully. The first publication after
+migration imports history from the earlier ``benchmark-results.tar.gz`` asset.
 
 Citation
 ========

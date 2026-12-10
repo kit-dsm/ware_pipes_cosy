@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ware-pipes-cosy"
 version = "0.1.0"
-description = "Benchnark suite for warehouse optimization."
+description = "Benchmark suite for warehouse optimization."
 requires-python = "==3.13.*"
 dependencies = [
     "ware_ops_algos",
@@ -16,7 +16,7 @@ dependencies = [
 
 [tool.uv.sources]
 ware_ops_algos = { git = "https://github.com/kit-dsm/ware_ops_algos.git", branch = "main" }
-cosy-luigi = { url = "https://github.com/cls-python/cosy-luigi/releases/download/nightly/cosy_luigi-nightly.tar.gz" }
+#cosy-luigi = { url = "https://github.com/cls-python/cosy-luigi/releases/download/nightly/cosy_luigi-nightly.tar.gz" }
 
 [project.optional-dependencies]
 dev = [
@@ -27,7 +27,8 @@ eval = [
     "tqdm",
     "orjson",
     "seaborn",
-    "jinja2"
+    "jinja2",
+    "pyarrow"
 ]
 docs = [
     "sphinx",
@@ -44,3 +45,8 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+# Tests import the `experiments` package from the repository root.
+pythonpath = ["."]
+testpaths = ["tests"]

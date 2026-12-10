@@ -1,21 +1,11 @@
-from pathlib import Path
-
-from ware_ops_algos.domain_models import load_and_flatten_data_card
-
-from ware_ops_pipes.synthesis.runner import PipelineRunner
-
-
-class _Runner(PipelineRunner):
-    def discover_instances(self):
-        return []
-
-    def load_domain(self, instance_name, file_paths):
-        raise NotImplementedError
+from ware_ops_algos.algorithms.algorithm_cards import load_packaged_algo_cards
+from ware_ops_pipes.benchmark import WarehouseBenchmark
+from ware_ops_pipes.pipelines.component_registry import build_component_registry
 
 
 def test_instance_shards_are_deterministic_and_disjoint(monkeypatch, tmp_path):
     instances = [(f"instance-{index:03}", []) for index in reversed(range(120))]
-    runner = _Runner.__new__(_Runner)
+    runner = WarehouseBenchmark.__new__(WarehouseBenchmark)
     runner.project_root = tmp_path
     runner.instance_set_name = "missing-local-manifest"
     monkeypatch.setenv("BENCHMARK_SAMPLE_SIZE", "100")
@@ -40,7 +30,7 @@ def test_manifest_order_defines_nested_sample(monkeypatch, tmp_path):
         '{"sets":{"set-a":["instance-8","instance-2","instance-5"]}}',
         encoding="utf-8",
     )
-    runner = _Runner.__new__(_Runner)
+    runner = WarehouseBenchmark.__new__(WarehouseBenchmark)
     runner.project_root = tmp_path
     runner.instance_set_name = "set-a"
     monkeypatch.setenv("BENCHMARK_SAMPLE_MANIFEST", str(manifest_path))
@@ -54,29 +44,11 @@ def test_manifest_order_defines_nested_sample(monkeypatch, tmp_path):
     ]
 
 
-def test_current_upstream_configured_local_search_cards_are_registered(tmp_path):
-    project_root = Path(__file__).parents[1]
-    data_card = load_and_flatten_data_card(
-        project_root / "data" / "data_cards" / "foodmart.yaml"
-    )
-    runner = _Runner(
-        instance_set_name="test",
-        instances_dir=tmp_path,
-        cache_dir=tmp_path / "cache",
-        project_root=project_root,
-        data_card=data_card,
-        verbose=False,
-    )
-
-    configured_names = {
-        card.algo_name
-        for card in runner.algos
-        if (card.implementation or {}).get("class_name") == "LocalSearchBatching"
-    }
-    assert configured_names
-    assert configured_names <= runner.repo_class_by_algo_name.keys()
-    assert all(
-        runner.repo_class_by_algo_name[name].start_batching_cls is not None
-        and runner.repo_class_by_algo_name[name].routing_class is not None
-        for name in configured_names
-    )
+def test_configured_cards_generate_distinct_components():
+    cards = load_packaged_algo_cards()
+    registry = build_component_registry(cards)
+    for name in ("LSBatchingNNFiFo", "LSBatchingSShapeFiFoOrderNr",
+                 "ClarkAndWrightNN", "ClosestDepotMinDistanceSeedBatching"):
+        assert registry[name].algorithm_card.algo_name == name
+    assert registry["LSBatchingNNFiFo"] is not registry["LSBatchingSShapeFiFoOrderNr"]
+    assert "LSBatching" not in registry

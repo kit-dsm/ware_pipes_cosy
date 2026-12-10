@@ -1,16 +1,19 @@
+from abc import ABC
+
 import copy
 import hashlib
 import json
 import os
 import re
+import time
+from functools import cache
 from os.path import join as pjoin
 from pathlib import Path
-from typing import Iterable, Mapping, Sequence, Callable
+from typing import Sequence, Callable
 
 import luigi
 import yaml
 from cosy_luigi import CoSyLuigiTask, CoSyLuigiTaskParameter
-from ware_ops_algos.algorithms.algorithm_cards import AlgorithmCard
 
 from ware_ops_algos.algorithms.algorithm_interfaces import (
     CombinedRoutingSolution,
@@ -27,15 +30,15 @@ from ware_ops_algos.algorithms import (
     build_jobs,
     PriorityScheduler,
 )
-from ware_ops_algos.domain_algo_mapper.domain_algo_mapper import ConstraintEvaluator
-from ware_ops_algos.domain_models import OrdersDomain, Resources, LayoutData, Articles, StorageLocations, DataCard
-from ware_ops_algos.domain_models.base_domain import BaseWarehouseDomain
-from ware_ops_algos.taxonomy.taxonomy import TAXONOMY
+from ware_ops_algos.domain_models import OrdersDomain
 from ware_ops_algos.utils.fingerprint import fingerprint
 
+from ware_ops_pipes.pipelines.algorithm_kwargs import layout_kwargs, node_index_kwargs
+from ware_ops_pipes.pipelines.graph import walk
 from ware_ops_pipes.pipelines.io_helpers import dump_pickle, load_pickle, dump_json
 from ware_ops_pipes.pipelines.pipeline_params import get_pipeline_params
 from ware_ops_pipes.synthesis.pipeline_provenance import collect_from_graph
+from ware_ops_pipes.benchmark_results.features import instance_features, loader_timing
 
 
 _SAFE_CHARS = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -50,14 +53,48 @@ def _hash_json(payload: dict, n: int = 12) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:n]
 
 
+@cache
+def _algorithm_class_fingerprint(cls: type) -> str:
+    # A loaded class has stable source throughout a benchmark process. Avoid
+    # reparsing and unparsing its AST for every candidate Luigi task.
+    return fingerprint(cls)
+
+
 def class_fingerprint_payload(cls) -> dict:
     return {
         "class": f"{cls.__module__}.{cls.__qualname__}",
-        "fingerprint": fingerprint(cls),
+        "fingerprint": _algorithm_class_fingerprint(cls),
     }
 
 
-class BaseComponent(CoSyLuigiTask):
+class PipelineTask(CoSyLuigiTask):
+    """A task that reads the run settings (instance, folders, loader, limits).
+
+    The settings are copied when the task is created, so tasks built for one
+    instance keep their values after ``set_pipeline_params`` moves on.
+    """
+
+    def __init__(self, *args, **kwargs):
+        self.pipeline_params = copy.copy(get_pipeline_params())
+        super().__init__(*args, **kwargs)
+
+    def _loader(self):
+        return self.pipeline_params.loader_cls(
+            instances_dir=Path(self.pipeline_params.instances_dir),
+            **(self.pipeline_params.loader_kwargs or {}),
+        )
+
+
+def _write_timing(path: str, started: float, parsed_at: float, built_at: float) -> None:
+    dump_json(path, {
+        "instance_token": os.environ.get("BENCHMARK_INSTANCE_TOKEN"),
+        "parse_time": parsed_at - started,
+        "build_time": built_at - parsed_at,
+        "total_time": time.perf_counter() - started,
+    })
+
+
+class BaseComponent(PipelineTask):
     """
     Base task for CoSy-Luigi benchmark pipelines.
 
@@ -69,9 +106,9 @@ class BaseComponent(CoSyLuigiTask):
 
     algo_cls = None
 
-    def __init__(self, *args, **kwargs):
-        self.pipeline_params = copy.copy(get_pipeline_params())
-        super().__init__(*args, **kwargs)
+    def load(self, requirement: str, output_key: str):
+        """Unpickle one output of a required task, e.g. ``self.load("instance", "layout")``."""
+        return load_pickle(self.input()[requirement][output_key].path)
 
     def config_fingerprint_payload(self) -> dict:
         """
@@ -95,7 +132,7 @@ class BaseComponent(CoSyLuigiTask):
         if self.algo_cls is None:
             return ""
 
-        return fingerprint(self.algo_cls)
+        return _algorithm_class_fingerprint(self.algo_cls)
 
     def own_fingerprint(self) -> str:
         """
@@ -179,32 +216,21 @@ class BaseComponent(CoSyLuigiTask):
             )
         )
 
-    def ensure_output_dirs(self) -> None:
-        for target in self.output().values():
-            dirname = os.path.dirname(target.path)
-            if dirname:
-                os.makedirs(dirname, exist_ok=True)
+    def _output_path(self, output_key: str) -> str:
+        path = self.output()[output_key].path
+        dirname = os.path.dirname(path)
+        if dirname:
+            os.makedirs(dirname, exist_ok=True)
+        return path
 
     def dump_output_pickle(self, output_key: str, obj) -> None:
-        target = self.output()[output_key]
-        dirname = os.path.dirname(target.path)
-        if dirname:
-            os.makedirs(dirname, exist_ok=True)
-        dump_pickle(target.path, obj)
+        dump_pickle(self._output_path(output_key), obj)
 
     def dump_output_json(self, output_key: str, obj) -> None:
-        target = self.output()[output_key]
-        dirname = os.path.dirname(target.path)
-        if dirname:
-            os.makedirs(dirname, exist_ok=True)
-        dump_json(target.path, obj)
+        dump_json(self._output_path(output_key), obj)
 
 
-class AlgorithmRunConfig(CoSyLuigiTask):
-    def __init__(self, *args, **kwargs):
-        self.pipeline_params = copy.copy(get_pipeline_params())
-        super().__init__(*args, **kwargs)
-
+class AlgorithmRunConfig(PipelineTask):
     def load_config(self) -> dict:
         path = self.pipeline_params.algorithm_config_path
 
@@ -230,17 +256,7 @@ class AlgorithmRunConfig(CoSyLuigiTask):
 
 
 # ─────────────────────────── Loading ────────────────────────────────────────
-class LayoutLoader(CoSyLuigiTask):
-    def __init__(self, *args, **kwargs):
-        self.pipeline_params = copy.copy(get_pipeline_params())
-        super().__init__(*args, **kwargs)
-
-    def _loader(self):
-        return self.pipeline_params.loader_cls(
-            instances_dir=Path(self.pipeline_params.instances_dir),
-            **(self.pipeline_params.loader_kwargs or {}),
-        )
-
+class LayoutLoader(PipelineTask):
     def _layout_key(self) -> str:
         loader = self._loader()
         parsed = loader.parse_instance(Path(self.pipeline_params.instance_path))
@@ -268,18 +284,29 @@ class LayoutLoader(CoSyLuigiTask):
 
     def run(self):
         loader = self._loader()
+        started = time.perf_counter()
         parsed = loader.parse_instance(Path(self.pipeline_params.instance_path))
+        parsed_at = time.perf_counter()
         layout = loader.build_layout(parsed)
+        built_at = time.perf_counter()
 
         target = self.output()["layout"]
         os.makedirs(os.path.dirname(target.path), exist_ok=True)
 
+        # Layouts are shared between instances; write atomically so parallel
+        # workers never read a half-written file.
         tmp_path = f"{target.path}.tmp.{os.getpid()}"
         dump_pickle(tmp_path, layout)
         os.replace(tmp_path, target.path)
+        _write_timing(f"{target.path}.timing.json", started, parsed_at, built_at)
 
-def file_sha256(param):
-    pass
+
+def file_sha256(param: Path) -> str:
+    digest = hashlib.sha256()
+    with param.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 class InstanceLoader(BaseComponent):
@@ -298,12 +325,6 @@ class InstanceLoader(BaseComponent):
             "loader_kwargs": self.pipeline_params.loader_kwargs or {},
         }
 
-    def _loader(self):
-        return self.pipeline_params.loader_cls(
-            instances_dir=Path(self.pipeline_params.instances_dir),
-            **(self.pipeline_params.loader_kwargs or {}),
-        )
-
     def output(self):
         return {
             "orders": self.get_luigi_local_target_with_task_id("orders.pkl"),
@@ -316,21 +337,26 @@ class InstanceLoader(BaseComponent):
 
     def run(self):
         loader = self._loader()
+        started = time.perf_counter()
         parsed = loader.parse_instance(Path(self.pipeline_params.instance_path))
+        parsed_at = time.perf_counter()
 
         layout = load_pickle(self.input()["layout_loader"]["layout"].path)
         domain = loader.build_domain_with_layout(parsed, layout)
+        built_at = time.perf_counter()
 
         self.dump_output_pickle("orders", domain.orders)
         self.dump_output_pickle("resources", domain.resources)
         self.dump_output_pickle("articles", domain.articles)
         self.dump_output_pickle("storage", domain.storage)
         self.dump_output_pickle("warehouse_info", domain.warehouse_info)
+        _write_timing(f"{self.output()['orders'].path}.timing.json",
+                      started, parsed_at, built_at)
 
 
 # ─────────────────────────── Item Assignment ────────────────────────────────
 
-class AbstractItemAssignment(BaseComponent):
+class AbstractItemAssignment(BaseComponent, ABC):
     instance = CoSyLuigiTaskParameter(InstanceLoader)
 
     def get_inited_item_assigner(self) -> ItemAssignment:
@@ -351,7 +377,7 @@ class AbstractItemAssignment(BaseComponent):
 
 # ─────────────────────────── Batching ───────────────────────────────────────
 
-class AbstractBatching(BaseComponent):
+class AbstractBatching(BaseComponent, ABC):
     instance = CoSyLuigiTaskParameter(InstanceLoader)
     item_assignment_sol = CoSyLuigiTaskParameter(AbstractItemAssignment)
     run_config = CoSyLuigiTaskParameter(AlgorithmRunConfig)
@@ -378,9 +404,13 @@ class SingleOrderBatching(AbstractBatching):
         self.dump_output_pickle("batching_sol", batching_solution)
 
 
-class MultiOrderBatching(AbstractBatching):
+class MultiOrderBatching(AbstractBatching, ABC):
     def get_inited_batcher(self) -> Batching:
-        ...
+        """Default for batchers that only need the pick cart and the articles."""
+        return self.algo_cls(
+            pick_cart=self.load("instance", "resources").resources[0].pick_cart,
+            articles=self.load("instance", "articles"),
+        )
 
     def run(self):
         batcher: Batching = self.get_inited_batcher()
@@ -400,7 +430,7 @@ class MultiOrderBatching(AbstractBatching):
 
 # ─────────────────────────── Routing ────────────────────────────────────────
 
-class AbstractPickerRouting(BaseComponent):
+class AbstractPickerRouting(BaseComponent, ABC):
     instance = CoSyLuigiTaskParameter(InstanceLoader)
     run_config = CoSyLuigiTaskParameter(AlgorithmRunConfig)
 
@@ -412,21 +442,19 @@ class AbstractPickerRouting(BaseComponent):
             "routing_sol": self.get_luigi_local_target_with_task_id("routing_sol.pkl")
         }
 
-    def _load_resources(self) -> Resources:
-        return load_pickle(self.input()["instance"]["resources"].path)
 
-    def _load_storage(self) -> StorageLocations:
-        return load_pickle(self.input()["instance"]["storage"].path)
-
-    def _load_layout(self) -> LayoutData:
-        return load_pickle(self.input()["instance"]["layout"].path)
-
-    def _load_articles(self) -> Articles:
-        return load_pickle(self.input()["instance"]["articles"].path)
-
-
-class PickerRouting(AbstractPickerRouting):
+class PickerRouting(AbstractPickerRouting, ABC):
     batching_sol = CoSyLuigiTaskParameter(AbstractBatching)
+
+    def _get_inited_router(self) -> Routing:
+        """Default for graph-based routing heuristics: layout plus node index."""
+        layout = self.load("instance", "layout")
+        return self.algo_cls(
+            **layout_kwargs(layout, self.load("instance", "resources")),
+            **node_index_kwargs(layout),
+            gen_tour=False,
+            gen_item_sequence=True,
+        )
 
     def run(self):
         router: Routing = self._get_inited_router()
@@ -442,7 +470,7 @@ class PickerRouting(AbstractPickerRouting):
         self.dump_output_pickle("routing_sol", routing_sols)
 
 
-class CombinedIAR(AbstractPickerRouting):
+class CombinedIAR(AbstractPickerRouting, ABC):
     # instance only (inherited); no batching upstream
     def run(self):
         orders_domain: OrdersDomain = load_pickle(self.input()["instance"]["orders"].path)
@@ -457,7 +485,7 @@ class CombinedIAR(AbstractPickerRouting):
         self.dump_output_pickle("routing_sol", routing_sols)
 
 
-class CombinedBR(AbstractPickerRouting):
+class CombinedBR(AbstractPickerRouting, ABC):
     item_assignment_sol = CoSyLuigiTaskParameter(AbstractItemAssignment)
 
     def _get_inited_router(self, start_node: tuple[float, float] | None = None) -> RoutingBatchingAssigning:
@@ -475,7 +503,7 @@ class CombinedBR(AbstractPickerRouting):
 
 # ─────────────────────────── Scheduling ─────────────────────────────────────
 
-class AbstractScheduling(BaseComponent):
+class AbstractScheduling(BaseComponent, ABC):
     instance = CoSyLuigiTaskParameter(InstanceLoader)
     routing_sol = CoSyLuigiTaskParameter(AbstractPickerRouting)
     run_config = CoSyLuigiTaskParameter(AlgorithmRunConfig)
@@ -486,17 +514,12 @@ class AbstractScheduling(BaseComponent):
         }
 
     def _get_inited_scheduler(self) -> PriorityScheduler:
-        ...
-
-    def _load_resources(self) -> Resources:
-        return load_pickle(self.input()["instance"]["resources"].path)
-
-    def _load_orders(self) -> OrdersDomain:
-        return load_pickle(self.input()["instance"]["orders"].path)
+        """Default for priority-rule schedulers, which only need the pickers."""
+        return self.algo_cls(self.load("instance", "resources"))
 
     def run(self):
-        routing_solutions = load_pickle(self.input()["routing_sol"]["routing_sol"].path)
-        resources = self._load_resources()
+        routing_solutions = self.load("routing_sol", "routing_sol")
+        resources = self.load("instance", "resources")
 
         if isinstance(routing_solutions, CombinedRoutingSolution):
             routes = routing_solutions.routes
@@ -513,21 +536,15 @@ class AbstractScheduling(BaseComponent):
 # ─────────────────────────── Result Aggregation ──────────────────────────────
 
 class AbstractResultAggregation(BaseComponent):
+
     def output(self):
         return {
             "summary": self.get_luigi_local_target_with_task_id("summary.json")
         }
 
     @classmethod
-    def configure(cls, data_card: DataCard, models: list[AlgorithmCard]):
-        cls._data_card = data_card
-        cls._models = models
-
-    @classmethod
     def constraints(cls) -> Sequence[Callable[..., bool]]:
-        return [
-            lambda vs: configured_routing_constraint(vs),
-        ]
+        return [configured_routing_constraint]
 
     def _collect(self) -> dict[str, dict]:
         return collect_from_graph(self)
@@ -538,6 +555,22 @@ class AbstractResultAggregation(BaseComponent):
         summary["instance_name"] = self.pipeline_params.instance_name
         summary["instance_set"] = self.pipeline_params.instance_set_name
         summary["pipeline_chain_fingerprint"] = self.chain_fingerprint()
+
+        instance_task = next((task for task in walk(self) if isinstance(task, InstanceLoader)), None)
+        if instance_task is None:
+            raise RuntimeError("Result aggregation could not find its InstanceLoader")
+        outputs = instance_task.output()
+        summary["instance_features"] = instance_features(
+            load_pickle(outputs["orders"].path),
+            load_pickle(outputs["resources"].path),
+            load_pickle(outputs["storage"].path),
+            load_pickle(outputs["layout"].path),
+        )
+        summary["loader_timing"] = loader_timing(
+            outputs["layout"].path,
+            outputs["orders"].path,
+            os.environ.get("BENCHMARK_INSTANCE_TOKEN"),
+        )
 
         provenance_list = []
 
@@ -693,162 +726,14 @@ class ResultAggregationDueDate(AbstractResultAggregation):
         dump_json(self.output()["summary"].path, summary)
 
 
-def traverse_pipeline(vs: Iterable[CoSyLuigiTask], visited=None) -> list[CoSyLuigiTask]:
-    if visited is None:
-        visited = set()
-
-    result = []
-    for v in vs:
-        vid = id(v)
-        if vid in visited:
-            continue
-
-        visited.add(vid)
-        result.append(v)
-
-        req = v.requires()
-        if isinstance(req, dict):
-            req = list(req.values())
-
-        result.extend(traverse_pipeline(req, visited))
-
-    return result
-
-
-def check_unique(
-    vs: Mapping[str, CoSyLuigiTask],
-    required_to_be_unique: Iterable[type[CoSyLuigiTask]],
-    get_classes=None,
-) -> bool:
-    classes = (
-        get_classes(vs)
-        if get_classes
-        else [pc.__class__ for pc in traverse_pipeline(vs.values())]
-    )
-
-    seen_subclasses = {}
-
-    for c in classes:
-        for unique in required_to_be_unique:
-            if issubclass(c, unique):
-                if unique in seen_subclasses and seen_subclasses[unique] != c:
-                    return False
-                seen_subclasses[unique] = c
-
-    return True
-
-def configured_routing_constraint(vs, get_classes=None) -> bool:
-    classes = (
-        get_classes(vs)
-        if get_classes is not None
-        else [pc.__class__ for pc in traverse_pipeline(vs.values())]
-    )
-
-    batching_with_configured_routing = [
-        c for c in classes
-        if issubclass(c, AbstractBatching)
-        and hasattr(c, "routing_class")
-    ]
-
-    if not batching_with_configured_routing:
+def configured_routing_constraint(vs) -> bool:
+    """A batcher that routes internally (savings, local search) must be followed
+    by the same router, otherwise it optimised batches for a different router."""
+    classes = [type(task) for task in walk(*vs.values())]
+    internal_routers = {getattr(c, "routing_class", None) for c in classes
+                        if issubclass(c, AbstractBatching)} - {None}
+    if not internal_routers:
         return True
-
-    routing_components = [
-        c for c in classes
-        if issubclass(c, AbstractPickerRouting)
-        and c is not AbstractPickerRouting
-    ]
-
-    for batching_cls in batching_with_configured_routing:
-        configured_routing_cls = batching_cls.routing_class
-
-        for routing_component_cls in routing_components:
-            explicit_routing_cls = routing_component_cls.algo_cls
-
-            if explicit_routing_cls is not configured_routing_cls:
-                # print(
-                #     f"Invalid pipeline: {batching_cls.__name__} uses "
-                #     f"{configured_routing_cls.__name__} internally, but "
-                #     f"the selected routing component is "
-                #     f"{routing_component_cls.__name__} "
-                #     f"({explicit_routing_cls.__name__})."
-                # )
-                return False
-
-    return True
-
-# def problem_type_constraint(vs, subproblems, data_card: DataCard, models, get_classes=None) -> bool:
-#     classes = (
-#         get_classes(vs)
-#         if get_classes
-#         else [pc.__class__ for pc in traverse_pipeline(vs.values())]
-#     )
-#
-#     problem = data_card.problem_class
-#     problems = subproblems[problem]["variables"]
-#
-#     for c in classes:
-#         for m in models:
-#             if m.algo_name == c.__name__:
-#                 if m.problem_type not in problems:
-#                     print(f"{m.algo_name} not applicable {m.problem_type} not in {problems}")
-#                     return False
-#
-#     return True
-#
-#
-# def feature_constraint(vs, data_card: DataCard, models, get_classes=None) -> bool:
-#     classes = (
-#         get_classes(vs)
-#         if get_classes
-#         else [pc.__class__ for pc in traverse_pipeline(vs.values())]
-#     )
-#
-#     domain_sections = {
-#         "layout": data_card.layout,
-#         "articles": data_card.articles,
-#         "orders": data_card.orders,
-#         "resources": data_card.resources,
-#         "storage": data_card.storage,
-#     }
-#
-#     for c in classes:
-#         for m in models:
-#             if m.algo_name == c.__name__:
-#                 for domain, reqs in m.requirements.items():
-#                     section = domain_sections.get(domain)
-#
-#                     if section is None:
-#                         continue
-#
-#                     required_tpe = reqs["type"]
-#                     required_features = reqs.get("features", [])
-#                     required_features = [] if required_features in (None, [None]) else required_features
-#                     constraints = reqs.get("constraints", {})
-#
-#                     domain_type = section["type"]
-#                     domain_features = [
-#                         f for f in section["features"]
-#                         if str(section["features"][f]) == "0" or section["features"][f]
-#                     ]
-#
-#                     if "any" not in required_tpe and domain_type not in required_tpe:
-#                         print(f"{m.algo_name} not applicable, {domain_type} not in {required_tpe}")
-#                         return False
-#
-#                     missing_features = [f for f in required_features if f not in domain_features]
-#                     if missing_features:
-#                         print(f"{m.algo_name} not applicable, missing feature: {missing_features}")
-#                         return False
-#
-#                     for feature_name, constraint in constraints.items():
-#                         if feature_name not in domain_features:
-#                             print(f"{m.algo_name} not applicable, {feature_name} not in {domain_features}")
-#                             return False
-#
-#                         evaluator = ConstraintEvaluator()
-#                         if not evaluator.evaluate(feature_name, constraint):
-#                             print(f"{m.algo_name} not applicable, {feature_name} not in {domain_features}")
-#                             return False
-#
-#     return True
+    routers = {c.algo_cls for c in classes
+               if issubclass(c, AbstractPickerRouting) and c is not AbstractPickerRouting}
+    return all(routers <= {internal} for internal in internal_routers)

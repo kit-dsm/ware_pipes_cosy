@@ -1,58 +1,15 @@
 from __future__ import annotations
 
-import math
-from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict
 
 import pandas as pd
 
 from ware_ops_pipes.pipelines.io_helpers import load_json
-
-
-class Metric(ABC):
-    name: str
-    direction: str = "min"
-
-    @abstractmethod
-    def compute(self, summary: Dict) -> float:
-        ...
-
-
-class DistanceMetric(Metric):
-    name = "distance"
-    direction = "min"
-
-    def compute(self, summary: Dict) -> float:
-        return float(summary["tours_summary"]["total_distance"])
-
-
-class MakespanMetric(Metric):
-    name = "makespan"
-    direction = "min"
-
-    def compute(self, summary: Dict) -> float:
-        if "makespan" in summary:
-            return float(summary["makespan"])
-        return math.inf
-
-
-class TardinessMetric(Metric):
-    name = "tardiness"
-    direction = "min"
-
-    def compute(self, summary: Dict) -> float:
-        if "avg_tardiness" in summary:
-            return float(summary["avg_tardiness"])
-        return math.inf
-
-
-OBJECTIVE_TO_METRIC: dict[str, type[Metric]] = {
-    "distance": DistanceMetric,
-    "makespan": MakespanMetric,
-    "completion_time": MakespanMetric,
-    "tardiness": TardinessMetric,
-}
+from ware_ops_pipes.ranking.metrics import (
+    Metric, DistanceMetric, MakespanMetric, TardinessMetric,
+    OBJECTIVE_TO_METRIC, metric_for,
+)
 
 
 class RankingEvaluator:
@@ -79,10 +36,11 @@ class RankingEvaluator:
         self._validate_objective()
         self.metric = self._resolve_metric()
 
-    def evaluate(self) -> pd.DataFrame:
+    def evaluate(self, summary_paths=None, output_path=None) -> pd.DataFrame:
         results = []
 
-        summary_files = sorted(self.output_dir.rglob("*summary.json"))
+        summary_files = (sorted(self.output_dir.rglob("*summary.json"))
+                         if summary_paths is None else [Path(path) for path in summary_paths])
 
         for file in summary_files:
             summary = load_json(str(file))
@@ -121,7 +79,8 @@ class RankingEvaluator:
         df["gap_to_best"] = df["value"] - best
         df["gap_pct"] = ((df["value"] - best) / best * 100.0) if best != 0 else 0.0
 
-        output_file = self.output_dir / f"ranking_{self.objective}.csv"
+        output_file = (Path(output_path) if output_path is not None
+                       else self.output_dir / f"ranking_{self.objective}.csv")
         df.to_csv(output_file, index=False)
 
         print(f"\nTop 5 pipelines for {self.instance_name}:")
@@ -151,13 +110,7 @@ class RankingEvaluator:
             )
 
     def _resolve_metric(self) -> Metric:
-        if self.objective not in OBJECTIVE_TO_METRIC:
-            raise ValueError(
-                f"No metric registered for objective {self.objective!r}. "
-                f"Registered: {list(OBJECTIVE_TO_METRIC)}"
-            )
-
-        return OBJECTIVE_TO_METRIC[self.objective]()
+        return metric_for(self.data_card)
 
     def _data_card_value(self, key: str):
         if isinstance(self.data_card, dict):
