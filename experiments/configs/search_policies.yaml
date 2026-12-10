@@ -1,0 +1,62 @@
+# Named search policies. Each entry is a search configuration for
+# ware_ops_pipes.search.build_search; omitted keys take its defaults:
+#   budget 10, design {random, n: 3}, kernel subtree, no prior, acquisition ei.
+# Components are chosen by registered name (see ware_ops_pipes/search/config.py).
+
+# --- baselines -------------------------------------------------------------
+random:                       # uniform random order
+  design: {name: random, n: 1}
+  acquisition: random
+
+reuse:                        # transfer only: what ranked best on other instances first
+  design: {name: prior, n: 1}
+  prior: {name: history}
+  acquisition: prior_order
+
+# --- cold BO ---------------------------------------------------------------
+bo:                           # finite-pool GP-EI with the tree kernel
+  design: {name: random, n: 3}
+  acquisition: ei
+
+# --- warm-started BO -------------------------------------------------------
+bo_warm:                      # GP mean from the history, start at the prior's best
+  design: {name: prior, n: 1}
+  prior: {name: history}
+  acquisition: ei
+
+bo_warm_identity:             # ablation: warm start without the tree kernel
+  design: {name: prior, n: 1}
+  kernel: identity
+  prior: {name: history}
+  acquisition: ei
+
+bo_warm_rbf:                  # history weighted by instance-feature similarity
+  design: {name: prior, n: 1}
+  prior:
+    name: history
+    similarity: {name: rbf, lengthscale: 0.5}
+  acquisition: ei
+
+bo_warm_nearest:              # history of the k most similar instances only
+  design: {name: prior, n: 1}
+  prior:
+    name: history
+    similarity: {name: nearest, k: 20}
+  acquisition: ei
+
+bo_warm_cost:                 # cost-aware EI (CArBO cooling) with a history cost model
+  design: {name: prior, n: 1}
+  prior: {name: history}
+  acquisition: ei_per_cost
+  cost_model: history
+
+bo_warm_strong_prior:         # as bo_warm, but the GP mean stays close to the prior longer
+  design: {name: prior, n: 1}
+  prior: {name: history}
+  acquisition: ei
+  prior_ridge: 10.0
+
+bo_warm_lcb:                  # warm start with a more exploitative acquisition
+  design: {name: prior, n: 1}
+  prior: {name: history}
+  acquisition: {name: lcb, beta: 0.5}

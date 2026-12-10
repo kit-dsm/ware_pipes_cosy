@@ -5,12 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import numpy as np
-
 from ware_ops_pipes.execution.evaluator import ExistingResultEvaluator, LuigiPipelineEvaluator
 from ware_ops_pipes.ranking.metrics import DistanceMetric, SummaryValueReader
 from ware_ops_pipes.ranking.ranking import RankingEvaluator
-from ware_ops_pipes.search.search import BayesianSearch, ExhaustiveSearch
+from ware_ops_pipes.search import ExhaustiveSearch, build_search
 from ware_ops_pipes.synthesis.runner import PipelineRunner
 
 
@@ -46,16 +44,13 @@ class PipelineCoreTests(unittest.TestCase):
     def test_bayesian_search_is_deterministic_and_never_repeats(self):
         candidates = list(range(6))
 
-        class Kernel:
-            def __call__(self, features):
-                return np.eye(len(features))
-
         evaluator = SimpleNamespace(evaluate=lambda candidate: float(candidate + 1))
+        config = {"budget": 4, "design": {"name": "random", "n": 2},
+                  "kernel": "identity"}
+
         def run():
-            return BayesianSearch(Kernel(), lambda candidate: candidate,
-                                  budget=4, n_initial=2, seed=11).run(
-                                      candidates, evaluator
-                                  )
+            return build_search(config, features=lambda candidate: candidate,
+                                seed=11).run(candidates, evaluator)
         first = run()
         self.assertEqual(first, run())
         self.assertEqual(len(first), 4)

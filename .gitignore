@@ -128,3 +128,5 @@ benchmark-results.parquet
 # Written by the experiments/*.sh launchers
 /experiments/pipeline_run.txt
 /experiments/process.pid
+/experiments/evaluation/bo_replay/
+/experiments/evaluation/bo_replay_extra/

@@ -117,3 +117,16 @@ class OrderedRootedSubtreeKernel:
             sum(count * b.get(feature, 0)
                 for feature, count in a.items())
         )
+
+
+class IdentityKernel:
+    """No similarity between distinct candidates.
+
+    Ablation for the tree kernel: with it the GP learns nothing about
+    unobserved candidates, so only the prior (if any) guides the search.
+    """
+
+    def __call__(self, X: Sequence[Tree], Y: Sequence[Tree] | None = None) -> np.ndarray:
+        if Y is None:
+            return np.eye(len(X))
+        return np.array([[float(x == y) for y in Y] for x in X])

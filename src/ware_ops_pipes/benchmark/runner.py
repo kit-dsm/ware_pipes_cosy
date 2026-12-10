@@ -16,7 +16,7 @@ from ware_ops_pipes.pipelines.component_registry import build_component_registry
 from ware_ops_pipes.pipelines.pipeline_params import set_pipeline_params
 from ware_ops_pipes.ranking.metrics import SummaryValueReader, metric_for
 from ware_ops_pipes.ranking.ranking import RankingEvaluator
-from ware_ops_pipes.search.search import BayesianSearch, ExhaustiveSearch
+from ware_ops_pipes.search import BayesianSearch, ExhaustiveSearch
 from ware_ops_pipes.synthesis.pipeline_space import PipelineSpaceBuilder
 from ware_ops_pipes.synthesis.runner import PipelineRunner
 
@@ -29,8 +29,9 @@ def text_instances(directory: Path) -> list[tuple[str, list[Path]]]:
 class WarehouseBenchmark:
     """Run one search per instance with warehouse setup and scoped reporting.
 
-    ``strategy_factory(cards_by_name, metric)`` supplies a search policy;
-    exhaustive search is used when no factory is provided.
+    ``strategy_factory(cards_by_name, metric, instance_name)`` supplies a
+    search policy per instance; exhaustive search is used when no factory is
+    provided.
     """
 
     def __init__(self, instance_set_name, instances, loader, project_root, data_card,
@@ -149,7 +150,7 @@ class WarehouseBenchmark:
         read_value = SummaryValueReader(metric)
         evaluator = (ExistingResultEvaluator(read_value) if self.replay
                      else LuigiPipelineEvaluator(read_value, workers=self.workers))
-        strategy = (self.strategy_factory(self.cards_by_name, metric)
+        strategy = (self.strategy_factory(self.cards_by_name, metric, instance_name)
                     if self.strategy_factory else ExhaustiveSearch())
         space = PipelineSpaceBuilder(
             self.algorithm_cards, self.component_registry, self.data_card,
@@ -162,7 +163,7 @@ class WarehouseBenchmark:
             paths = [pipeline.output()["summary"].path for pipeline, _ in observations]
             ranking_path = None
             if isinstance(strategy, BayesianSearch):
-                tag = (f"bo_seed{strategy.seed}_initial{strategy.n_initial}"
+                tag = (f"{strategy.name}_seed{strategy.seed}_initial{strategy.n_initial}"
                        f"_budget{strategy.budget}")
                 ranking_path = output_folder / f"ranking_{metric.name}_{tag}.csv"
                 trajectory_path = output_folder / f"search_trajectory_{tag}.csv"
