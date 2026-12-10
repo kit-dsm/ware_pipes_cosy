@@ -11,11 +11,13 @@ dependencies = [
     "ware_ops_algos",
     "cosy-luigi",
     "luigi",
-    "pandas"
+    "pandas",
+    "openpyxl>=3.1.5",
+    "scipy>=1.18.0",
 ]
 
 [tool.uv.sources]
-ware_ops_algos = { git = "https://github.com/kit-dsm/ware_ops_algos.git", branch = "main" }
+ware_ops_algos = { git = "https://github.com/kit-dsm/ware_ops_algos.git", branch = "claude/ls-solution-cost" }
 #cosy-luigi = { url = "https://github.com/cls-python/cosy-luigi/releases/download/nightly/cosy_luigi-nightly.tar.gz" }
 
 [project.optional-dependencies]

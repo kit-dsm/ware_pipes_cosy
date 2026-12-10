@@ -37,11 +37,31 @@ class TardinessMetric:
         return float(summary.get("avg_tardiness", math.inf))
 
 
+class PickingTimeMetric:
+    """Total time pickers spend on all batches: setup, travel and picking."""
+    name = "picking_time"
+    direction = "min"
+
+    def compute(self, summary: dict) -> float:
+        return float(summary.get("total_picking_time", math.inf))
+
+
+class ComprehensiveMetric:
+    """Total picking time + makespan + total tardiness (Ma et al., EJOR 2026)."""
+    name = "comprehensive"
+    direction = "min"
+
+    def compute(self, summary: dict) -> float:
+        return float(summary.get("comprehensive", math.inf))
+
+
 OBJECTIVE_TO_METRIC = {
     "distance": DistanceMetric,
     "makespan": MakespanMetric,
     "completion_time": MakespanMetric,
     "tardiness": TardinessMetric,
+    "picking_time": PickingTimeMetric,
+    "comprehensive": ComprehensiveMetric,
 }
 
 

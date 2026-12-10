@@ -39,6 +39,7 @@ from ware_ops_pipes.pipelines.io_helpers import dump_pickle, load_pickle, dump_j
 from ware_ops_pipes.pipelines.pipeline_params import get_pipeline_params
 from ware_ops_pipes.synthesis.pipeline_provenance import collect_from_graph
 from ware_ops_pipes.benchmark_results.features import instance_features, loader_timing
+from ware_ops_pipes.ranking.objectives import schedule_objectives
 
 
 _SAFE_CHARS = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -309,6 +310,23 @@ def file_sha256(param: Path) -> str:
     return digest.hexdigest()
 
 
+def instance_hash(params) -> str:
+    """Hash of the files an instance is read from.
+
+    A loader whose instance spans several files lists them in
+    ``source_files``; a single file hashes as that file alone, as before.
+    """
+    path = Path(params.instance_path)
+    files = [path]
+    if hasattr(params.loader_cls, "source_files"):
+        loader = params.loader_cls(instances_dir=Path(params.instances_dir),
+                                   **(params.loader_kwargs or {}))
+        files = loader.source_files(path)
+    if len(files) == 1:
+        return file_sha256(Path(files[0]))
+    return hashlib.sha256("".join(file_sha256(Path(f)) for f in files).encode()).hexdigest()
+
+
 class InstanceLoader(BaseComponent):
     layout_loader = CoSyLuigiTaskParameter(LayoutLoader)
 
@@ -317,7 +335,7 @@ class InstanceLoader(BaseComponent):
             "instance_set_name": self.pipeline_params.instance_set_name,
             "instance_name": self.pipeline_params.instance_name,
             "instance_path": self.pipeline_params.instance_path,
-            "instance_file_hash": file_sha256(Path(self.pipeline_params.instance_path)),
+            "instance_file_hash": instance_hash(self.pipeline_params),
             "loader": (
                 f"{self.pipeline_params.loader_cls.__module__}."
                 f"{self.pipeline_params.loader_cls.__qualname__}"
@@ -712,6 +730,7 @@ class ResultAggregationDueDate(AbstractResultAggregation):
             dump_json(self.output()["summary"].path, summary)
             return
 
+        summary.update(schedule_objectives(scheduled_jobs, orders))
         summary["on_time_rate"] = float(due_eval["on_time"].mean() * 100.0)
         summary["avg_lateness"] = float(due_eval["lateness"].mean())
         summary["avg_tardiness"] = float(due_eval["tardiness"].mean())

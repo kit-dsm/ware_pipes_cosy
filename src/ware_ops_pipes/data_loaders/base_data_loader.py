@@ -21,6 +21,10 @@ class DataLoader(ABC):
     def load(self, *args, **kwargs) -> Any:
         pass
 
+    def source_files(self, instance_path: str | Path) -> list[Path]:
+        """Files an instance is read from; their contents key cached results."""
+        return [Path(instance_path)]
+
     def _load_text(self, filename: str | Path, encoding: str = "utf-8") -> list[str]:
         path = Path(filename)
         if not path.is_absolute():

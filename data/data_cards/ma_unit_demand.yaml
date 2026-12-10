@@ -1,0 +1,67 @@
+# Ma, de Koster, Roy, Wu (EJOR 2026), unit-demand instances; see
+# ware_ops_pipes.data_loaders.ma for the data and the recovered picker profiles.
+name: MaUnitDemand
+problem_class: OBSRP
+objective: comprehensive
+
+layout:
+  # Published distance matrix only, no aisle geometry.
+  type: unconventional
+  objects:
+    - name: LayoutNetwork
+      features:
+        - name: start_node
+        - name: end_node
+        - name: closest_node_to_start
+        - name: min_aisle_position
+        - name: max_aisle_position
+        - name: graph
+        - name: distance_matrix
+        - name: predecessor_matrix
+        - name: node_list
+
+articles:
+  type: standard
+  objects:
+    - name: Article
+      features:
+        - name: article_id
+
+orders:
+  type: unit_demand
+  objects:
+    - name: Order
+      features:
+        - name: order_number
+        - name: due_date
+        - name: order_date
+      objects:
+        - name: OrderPosition
+          features:
+            - name: amount
+            - name: article_id
+
+resources:
+  type: human
+  objects:
+    - name: Resource
+      type: human
+      features:
+        - name: speed
+        - name: time_per_pick
+      objects:
+        - name: PickCart
+          type: manual
+          features:
+            - name: capacities
+            - name: dimensions_type
+              value: [orders]
+
+storage:
+  type: scattered
+  objects:
+    - name: StorageLocations
+      features:
+        - name: amount
+        - name: article_id
+        - name: finite_stock
