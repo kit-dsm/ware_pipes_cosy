@@ -11,7 +11,6 @@ class ExactSolving(PickerRouting):
         layout = self.load("instance", "layout")
         layout_network = layout.layout_network
 
-
         router = ExactTSPRoutingDistance(
             distance_matrix=layout_network.distance_matrix,
             predecessor_matrix=layout_network.predecessor_matrix,
@@ -24,7 +23,8 @@ class ExactSolving(PickerRouting):
             picker=resources.resources,
             gen_tour=False,
             gen_item_sequence=True,
-            set_time_limit=self.pipeline_params.time_limit_sec,
+            # The router treats 0 as no limit; it cannot compare None.
+            set_time_limit=self.pipeline_params.time_limit_sec or 0,
             node_list=layout_network.node_list,
             node_to_idx={node: idx for idx, node in enumerate(list(layout_network.graph.nodes))},
             idx_to_node={idx: node for idx, node in enumerate(list(layout_network.graph.nodes))},

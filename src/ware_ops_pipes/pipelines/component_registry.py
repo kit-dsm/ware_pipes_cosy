@@ -7,6 +7,7 @@ from ware_ops_pipes.pipelines.subproblems.batching.simple import DueDate, FiFo, 
 from ware_ops_pipes.pipelines.subproblems.item_assignment.assigners import (
     GreedyIA, MinMaxIA, MinMinIA, NNIA, SinglePosIA,
 )
+from ware_ops_pipes.pipelines.subproblems.routing.exact_algo import ExactSolving
 from ware_ops_pipes.pipelines.subproblems.routing.joint_batching_routing_assigning import (
     CombinedBatchingRoutingAssigning,
 )
@@ -22,7 +23,7 @@ from ware_ops_pipes.pipelines.subproblems.scheduling.schedulers import (
 _STATIC_COMPONENTS = {component.__name__: component for component in (
     GreedyIA, NNIA, SinglePosIA, MinMinIA, MinMaxIA,
     FiFo, OrderNrFiFo, DueDate, Random,
-    SShape, LargestGap, Midpoint, Return, NearestNeighbourhood, RatliffRosenthal,
+    SShape, LargestGap, Midpoint, Return, NearestNeighbourhood, RatliffRosenthal, ExactSolving,
     CombinedBatchingRoutingAssigning,
     EDDScheduler, LPTScheduler, SPTScheduler,
 )}

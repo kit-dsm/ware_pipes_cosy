@@ -60,8 +60,11 @@ def main():
     data_card.objective = args.objective
     WarehouseBenchmark(
         args.instance_set, instances, MaLoader(directory), root, data_card,
-        # Exact Gurobi models; not part of the heuristic baseline.
-        excluded=["ExactSolving", "CombinedBatchingRoutingAssigning"],
+        # ExactSolving routes each batch optimally on the published distances,
+        # which Ratliff-Rosenthal's uniform aisle model cannot represent; with
+        # no time limit every tour is proven optimal. The joint
+        # batching-routing MIP stays out.
+        excluded=["CombinedBatchingRoutingAssigning"],
         ranker=PrescribedBatchCountRanking,
     ).run_all()
 

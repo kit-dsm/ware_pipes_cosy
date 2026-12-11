@@ -43,3 +43,8 @@ def test_card_components_carry_their_card_and_classes():
     assert seed.algo_cls is SeedBatching
     # Seed batching routes nothing internally, so the routing constraint must ignore it.
     assert getattr(seed, "routing_class", None) is None
+
+
+def test_exact_tsp_routing_has_a_component():
+    registry = build_component_registry(load_packaged_algo_cards())
+    assert registry["ExactSolving"].__name__ == "ExactSolving"
