@@ -257,6 +257,13 @@ class AlgorithmRunConfig(PipelineTask):
 
 
 # ─────────────────────────── Loading ────────────────────────────────────────
+def _loader_version(loader_cls) -> dict:
+    """The loader's ``cache_version`` as a cache-key entry; empty when unset,
+    so loaders without one keep their keys."""
+    version = getattr(loader_cls, "cache_version", None)
+    return {} if version is None else {"loader_version": version}
+
+
 class LayoutLoader(PipelineTask):
     def _layout_key(self) -> str:
         loader = self._loader()
@@ -269,6 +276,7 @@ class LayoutLoader(PipelineTask):
             ),
             "loader_kwargs": self.pipeline_params.loader_kwargs or {},
             "layout_signature": loader.layout_signature(parsed),
+            **_loader_version(self.pipeline_params.loader_cls),
         }
 
         return _hash_json(payload, n=16)
@@ -341,6 +349,7 @@ class InstanceLoader(BaseComponent):
                 f"{self.pipeline_params.loader_cls.__qualname__}"
             ),
             "loader_kwargs": self.pipeline_params.loader_kwargs or {},
+            **_loader_version(self.pipeline_params.loader_cls),
         }
 
     def output(self):

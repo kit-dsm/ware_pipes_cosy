@@ -103,7 +103,7 @@ def released_schedule(batches: tuple[ReleasedBatch, ...], instance: MaInstance,
             route = Route(
                 distance=float(sum(instance.distances[i - 1, j - 1]
                                    for i, j in zip(b.route, b.route[1:]))),
-                item_sequence=[location_node(i) for i in b.route[1:-1]],
+                item_sequence=[location_node(i, instance.n_faces) for i in b.route[1:-1]],
                 batch=batch)
             processing = _processing_time(route, picker)
             job = Job(job_id=index, processing_time=processing, release_time=0.0,
@@ -153,7 +153,7 @@ def _allocate(batches, instance: MaInstance) -> dict[int, dict[int, list[PickPos
                     take = min(need, units)
                     picks[index][o].append(PickPosition(
                         order_number=o, article_id=sku, amount=instance.orders[o - 1][sku],
-                        pick_node=location_node(location), in_store=take))
+                        pick_node=location_node(location, instance.n_faces), in_store=take))
                     need -= take
                     if units > take:
                         supply.append((location, units - take))

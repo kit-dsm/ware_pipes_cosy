@@ -1,7 +1,13 @@
+import random
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from ware_ops_algos.algorithms import (
+    LargestGapRouting, MidpointRouting, NearestNeighbourhoodRouting, ReturnRouting, SShapeRouting,
+)
+from ware_ops_algos.algorithms.algorithm_interfaces import PickPosition
 from ware_ops_algos.domain_models import (
     DimensionType, LayoutType, OrderType, StorageType,
     load_and_flatten_data_card,
@@ -10,6 +16,8 @@ from ware_ops_algos.domain_models import (
 from ware_ops_pipes.data_loaders.ma import (
     MaLoader, MaResultsLoader, PICKER_PROFILES, ma_instances, released_schedule,
 )
+from ware_ops_pipes.data_loaders.ma.ma_loader import DEPOT, location_node
+from ware_ops_pipes.pipelines.algorithm_kwargs import layout_kwargs, node_index_kwargs
 from ware_ops_pipes.ranking.objectives import schedule_objectives
 
 
@@ -43,12 +51,62 @@ def test_instance_maps_onto_the_domain():
     assert [(p.speed, p.time_per_pick, p.tour_setup_time) for p in domain.resources.resources] == [
         (0.5, 10.0, 120.0), (0.7, 9.0, 120.0)]
     assert domain.storage.tpe is StorageType.SCATTERED and domain.storage.finite_stock
-    # Location 1 stocks one unit each of SKUs 1 and 10 and lies 5 m from the depot.
-    assert {(l.article_id, l.amount) for l in domain.storage.locations if l.x == 1} == {(1, 1), (10, 1)}
+    # Location 1, the first slot of the only face, stocks one unit each of
+    # SKUs 1 and 10 and lies 5 m from the depot.
+    assert {(l.article_id, l.amount) for l in domain.storage.locations
+            if (l.x, l.y) == (1, 1)} == {(1, 1), (10, 1)}
     network = domain.layout.layout_network
-    assert domain.layout.tpe is LayoutType.UNCONVENTIONAL
-    assert network.distance_matrix.at[(1, 0), (0, 0)] == 5.0
-    assert network.distance_matrix.at[(1, 0), (3, 0)] == 2.0
+    assert domain.layout.tpe is LayoutType.CONVENTIONAL
+    assert network.distance_matrix.at[(1, 1), (0, 0)] == 5.0
+    assert network.distance_matrix.at[(1, 1), (1, 3)] == 2.0
+
+
+def _one_instance_per_scenario():
+    scenarios = {}
+    for directory in (UNIT, GENERAL):
+        for _, (folder,) in ma_instances(directory):
+            scenarios.setdefault(folder.parent, (directory, folder))
+    return list(scenarios.values())
+
+
+@pytest.mark.parametrize("directory, folder", _one_instance_per_scenario(),
+                         ids=lambda value: value.parent.name if isinstance(value, Path) and
+                         value.name.endswith("_solution") else "")
+def test_aisle_layout_reproduces_the_released_distances(directory, folder):
+    loader = MaLoader(directory)
+    parsed = loader.parse_instance(folder)
+    matrix = loader.load(folder).layout.layout_network.distance_matrix
+    nodes = [location_node(i, parsed.n_faces) for i in range(1, len(parsed.stock) + 1)] + [DEPOT]
+    assert (matrix.loc[nodes, nodes].to_numpy() == parsed.distances).all()
+
+
+def test_layout_rejects_a_matrix_of_another_geometry():
+    loader = MaLoader(UNIT)
+    parsed = loader.parse_instance(_instance(UNIT, "unit_L5_O10_S10_B5_P2"))
+    distances = parsed.distances.copy()
+    distances[0, 1] = distances[1, 0] = 2.0
+    with pytest.raises(ValueError, match="does not match the aisle layout"):
+        loader.build_layout(replace(parsed, distances=distances))
+
+
+@pytest.mark.parametrize("router", [SShapeRouting, ReturnRouting, MidpointRouting,
+                                    LargestGapRouting, NearestNeighbourhoodRouting])
+def test_aisle_routers_walk_the_distance_they_report(router):
+    loader = MaLoader(UNIT)
+    folder = _instance(UNIT, "unit_L30_O60_S180_B30_P5")
+    parsed, domain = loader.parse_instance(folder), loader.load(folder)
+    matrix = domain.layout.layout_network.distance_matrix
+    rng = random.Random(0)
+    for _ in range(20):
+        nodes = {location_node(i, parsed.n_faces) for i in rng.sample(range(1, 31), 6)}
+        picks = [PickPosition(order_number=1, article_id=k, amount=1, pick_node=node, in_store=1)
+                 for k, node in enumerate(nodes)]
+        route = router(**layout_kwargs(domain.layout, domain.resources),
+                       **node_index_kwargs(domain.layout),
+                       gen_tour=True, gen_item_sequence=True).solve(picks).route
+        walk = list(route.route) + [DEPOT] * (route.route[-1] != DEPOT)
+        assert walk[0] == DEPOT and set(route.item_sequence) == nodes
+        assert route.distance == pytest.approx(sum(matrix.at[a, b] for a, b in zip(walk, walk[1:])))
 
 
 def test_general_demand_and_five_pickers():

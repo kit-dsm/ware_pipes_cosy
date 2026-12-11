@@ -5,8 +5,12 @@ problem_class: OBSRP
 objective: comprehensive
 
 layout:
-  # Published distance matrix only, no aisle geometry.
-  type: unconventional
+  # Single-block parallel aisles rebuilt from the published distances
+  # (see MaLoader). Inner aisles have two faces 2 m apart, which the uniform
+  # aisle model of Ratliff-Rosenthal cannot express, so its parameters and
+  # n_blocks (which also admits SinglePosIA, built on Ratliff-Rosenthal)
+  # are not declared.
+  type: conventional
   objects:
     - name: LayoutNetwork
       features:

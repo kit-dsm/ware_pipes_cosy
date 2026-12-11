@@ -77,6 +77,22 @@ def test_instance_file_hash_changes_with_contents(tmp_path):
     assert InstanceLoader.config_fingerprint_payload(task)["instance_file_hash"] != before_config["instance_file_hash"]
 
 
+def test_loader_cache_version_keys_the_instance_only_when_set(tmp_path):
+    path = tmp_path / "instance.txt"
+    path.write_text("first", encoding="utf-8")
+
+    def payload(loader_cls):
+        task = SimpleNamespace(pipeline_params=SimpleNamespace(
+            instance_set_name="SPRP", instance_name="a", instance_path=str(path),
+            loader_cls=loader_cls, loader_kwargs={},
+        ))
+        return InstanceLoader.config_fingerprint_payload(task)
+
+    assert "loader_version" not in payload(type("ExampleLoader", (), {}))
+    versioned = payload(type("ExampleLoader", (), {"cache_version": "2"}))
+    assert versioned["loader_version"] == "2"
+
+
 def test_partial_history_merge_parquet_and_dashboard(tmp_path):
     old = pd.DataFrame([_row("a", 20), _row("b", 30)])
     old["routing_config"] = [{"limit": 5}, None]

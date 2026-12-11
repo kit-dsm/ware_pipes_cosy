@@ -13,6 +13,11 @@ class DataLoader(ABC):
     internal layout.
     """
 
+    # Part of the layout and instance cache keys when set. Change it when the
+    # loader builds different domain objects from unchanged instance files;
+    # the keys hash only those files and the loader's name and arguments.
+    cache_version: str | None = None
+
     def __init__(self, data_dir: str | Path):
         self.data_dir = Path(data_dir).resolve()
         self.cache_path: Path | None = None

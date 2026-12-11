@@ -25,6 +25,22 @@ the published objective values (Tables H.1 to H.4, K.1 to K.4), e.g. 919.00
 (their sum) for the unit-demand instance with 5 locations, 15 orders,
 5 batches and 2 pickers. An instance with ``p`` pickers uses the first ``p``.
 
+Layout (Section 5, Appendix A): one block of parallel aisles with cross
+aisles at the front and back. The archive gives only the distance matrix, but
+it is exactly that of the following geometry, which the loader rebuilds and
+checks against the matrix:
+
+* ``L / 5`` rack faces side by side, 5 slots each, 1 m apart. Faces
+  alternate across racks (1 m deep) and aisles (2 m wide): the two outer
+  aisles have one face, inner aisles a face on each side. Locations are
+  numbered slot row by slot row, so location ``i`` is slot
+  ``(i - 1) // faces + 1`` of face ``(i - 1) % faces + 1``.
+* Cross aisles run 0.5 m beyond the first and last slot. Changing aisles goes
+  round the rack ends; crossing between the two faces of an aisle costs 2 m
+  at any slot.
+* The depot lies 4.5 m in front of the first face's front cross aisle, 5 m
+  from location 1.
+
 Model (Section 3): a batch holds at most ``C`` orders, the cart capacity,
 with ``N_batch = ceil(N_orders / C)`` prescribed, so ``C`` follows from the
 batch count. Picker ``p`` needs ``t_setup + units * t_p + distance / v_p`` for
@@ -62,6 +78,12 @@ SETUP_SECONDS = 120.0
 _INSTANCE_DIR = re.compile(r"^(?P<batches>\d+)_(?P<pickers>\d+)_optimal_solution$")
 _SCENARIO_DIR = re.compile(r"locations=(?P<l>\d+),orders=(?P<o>\d+),SKUs?=(?P<s>\d+)")
 DEPOT = (0, 0)
+SLOTS_PER_FACE = 5
+SLOT_SPACING = 1.0
+CROSS_AISLE_OFFSET = 0.5     # from the first/last slot to the cross aisle
+RACK_DEPTH = 1.0
+AISLE_WIDTH = 2.0            # between the two faces of an aisle
+DEPOT_DISTANCE = 4.5         # from the depot to the first face's front cross aisle
 
 
 @dataclass(frozen=True)
@@ -80,13 +102,45 @@ class MaInstance:
         return math.ceil(len(self.orders) / self.batch_count)
 
     @property
+    def n_faces(self) -> int:
+        return len(self.stock) // SLOTS_PER_FACE
+
+    @property
     def unit_demand(self) -> bool:
         return all(units == 1 for order in self.orders for units in order.values())
 
 
-def location_node(location: int) -> tuple[int, int]:
-    """Graph node of archive location ``location`` (1-based)."""
-    return location, 0
+def location_node(location: int, n_faces: int) -> tuple[int, int]:
+    """Node ``(face, slot)`` of archive location ``location`` (1-based)."""
+    return (location - 1) % n_faces + 1, (location - 1) // n_faces + 1
+
+
+def _shares_aisle(face: int) -> bool:
+    """Whether ``face`` and ``face + 1`` face the same aisle (else a rack is between)."""
+    return face % 2 == 0
+
+
+def ladder_graph(n_faces: int) -> nx.Graph:
+    """Faces as lanes of nodes ``(face, slot)``; slot 0 and ``SLOTS_PER_FACE + 1``
+    are the front and back cross aisles; the depot is ``DEPOT``."""
+    top = SLOTS_PER_FACE + 1
+    graph = nx.Graph()
+    graph.add_node(DEPOT)
+    for face in range(1, n_faces + 1):
+        graph.add_nodes_from((face, slot) for slot in range(top + 1))
+        for slot in range(1, SLOTS_PER_FACE):
+            graph.add_edge((face, slot), (face, slot + 1), weight=SLOT_SPACING)
+        graph.add_edge((face, 0), (face, 1), weight=CROSS_AISLE_OFFSET)
+        graph.add_edge((face, SLOTS_PER_FACE), (face, top), weight=CROSS_AISLE_OFFSET)
+        if face < n_faces:
+            gap = AISLE_WIDTH if _shares_aisle(face) else RACK_DEPTH
+            for slot in (0, top):
+                graph.add_edge((face, slot), (face + 1, slot), weight=gap)
+            if _shares_aisle(face):
+                for slot in range(1, SLOTS_PER_FACE + 1):
+                    graph.add_edge((face, slot), (face + 1, slot), weight=AISLE_WIDTH)
+    graph.add_edge(DEPOT, (1, 0), weight=DEPOT_DISTANCE)
+    return graph
 
 
 def ma_instances(directory: str | Path) -> list[tuple[str, list[Path]]]:
@@ -131,6 +185,8 @@ def _order_file(scenario_dir: Path) -> Path:
 
 
 class MaLoader(DataLoader):
+    cache_version = "aisle-layout"
+
     def __init__(self, instances_dir: str | Path,
                  picker_profiles: tuple[tuple[float, float], ...] = PICKER_PROFILES,
                  setup_seconds: float = SETUP_SECONDS):
@@ -201,34 +257,39 @@ class MaLoader(DataLoader):
                 "n_locations": len(parsed.stock)}
 
     def build_layout(self, parsed: MaInstance) -> LayoutData:
-        """The published distances as a complete graph; they satisfy the
-        triangle inequality, so its shortest paths are the published ones.
+        """The aisle layout described in the module docstring.
 
-        The archive gives no aisle geometry. Locations become nodes ``(i, 0)``
-        and the depot ``(0, 0)``, so every node lies at aisle position 0.
+        Raises ``ValueError`` if its shortest paths differ from the archive's
+        distances. No ``LayoutParameters`` are set: the uniform aisle model
+        behind them puts both faces of an aisle on one node, so it cannot
+        express the 2 m between them.
         """
-        nodes = [location_node(i) for i in range(1, len(parsed.stock) + 1)] + [DEPOT]
-        graph = nx.Graph()
-        graph.add_nodes_from(nodes)
-        for i, source in enumerate(nodes):
-            for j in range(i + 1, len(nodes)):
-                graph.add_edge(source, nodes[j], weight=float(parsed.distances[i, j]))
-        shortest, predecessors = floyd_warshall(parsed.distances, directed=False,
+        n_locations = len(parsed.stock)
+        if n_locations % SLOTS_PER_FACE:
+            raise ValueError(f"{n_locations} locations do not fill faces of "
+                             f"{SLOTS_PER_FACE} slots")
+        graph = ladder_graph(parsed.n_faces)
+        nodes = list(graph.nodes())
+        adjacency = nx.to_scipy_sparse_array(graph, nodelist=nodes, weight="weight", dtype=float)
+        shortest, predecessors = floyd_warshall(adjacency, directed=False,
                                                 return_predecessors=True)
-        if not np.allclose(shortest, parsed.distances):
-            raise ValueError("Distances violate the triangle inequality")
+        index = {node: i for i, node in enumerate(nodes)}
+        archive = [index[location_node(i, parsed.n_faces)] for i in range(1, n_locations + 1)]
+        archive.append(index[DEPOT])
+        if not np.allclose(shortest[np.ix_(archive, archive)], parsed.distances):
+            raise ValueError("The distance matrix does not match the aisle layout")
         network = LayoutNetwork(
             graph=graph,
-            distance_matrix=pd.DataFrame(parsed.distances, index=nodes, columns=nodes),
+            distance_matrix=pd.DataFrame(shortest, index=nodes, columns=nodes),
             predecessor_matrix=predecessors,
-            closest_node_to_start=DEPOT,
+            closest_node_to_start=(1, 0),
             min_aisle_position=0,
-            max_aisle_position=0,
+            max_aisle_position=SLOTS_PER_FACE + 1,
             start_node=DEPOT,
             end_node=DEPOT,
             node_list=nodes,
         )
-        return LayoutData(tpe=LayoutType.UNCONVENTIONAL, layout_network=network)
+        return LayoutData(tpe=LayoutType.CONVENTIONAL, layout_network=network)
 
     def build_domain_with_layout(self, parsed: MaInstance,
                                  layout: LayoutData) -> BaseWarehouseDomain:
@@ -243,7 +304,8 @@ class MaLoader(DataLoader):
         ])
         storage = StorageLocations(
             tpe=StorageType.SCATTERED,
-            locations=[Location(*location_node(location), article_id=sku, amount=units)
+            locations=[Location(*location_node(location, parsed.n_faces),
+                                article_id=sku, amount=units)
                        for location, shelf in enumerate(parsed.stock, start=1)
                        for sku, units in shelf.items()],
             finite_stock=True,
