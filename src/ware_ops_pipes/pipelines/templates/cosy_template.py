@@ -246,10 +246,7 @@ class LayoutLoader(CoSyLuigiTask):
         parsed = loader.parse_instance(Path(self.pipeline_params.instance_path))
 
         payload = {
-            "loader": (
-                f"{self.pipeline_params.loader_cls.__module__}."
-                f"{self.pipeline_params.loader_cls.__qualname__}"
-            ),
+            "loader": class_fingerprint_payload(self.pipeline_params.loader_cls),
             "loader_kwargs": self.pipeline_params.loader_kwargs or {},
             "layout_signature": loader.layout_signature(parsed),
         }
@@ -291,10 +288,7 @@ class InstanceLoader(BaseComponent):
             "instance_name": self.pipeline_params.instance_name,
             "instance_path": self.pipeline_params.instance_path,
             "instance_file_hash": file_sha256(Path(self.pipeline_params.instance_path)),
-            "loader": (
-                f"{self.pipeline_params.loader_cls.__module__}."
-                f"{self.pipeline_params.loader_cls.__qualname__}"
-            ),
+            "loader": class_fingerprint_payload(self.pipeline_params.loader_cls),
             "loader_kwargs": self.pipeline_params.loader_kwargs or {},
         }
 
@@ -538,6 +532,7 @@ class AbstractResultAggregation(BaseComponent):
         summary["instance_name"] = self.pipeline_params.instance_name
         summary["instance_set"] = self.pipeline_params.instance_set_name
         summary["pipeline_chain_fingerprint"] = self.chain_fingerprint()
+        summary["loader_fingerprint"] = fingerprint(self.pipeline_params.loader_cls)
 
         provenance_list = []
 

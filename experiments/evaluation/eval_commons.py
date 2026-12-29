@@ -100,6 +100,7 @@ def create_summary_dataframe(summary_data: List[Dict]) -> pd.DataFrame:
                 data.get("pipeline_chain_fingerprint")
                 or data.get("_path_pipeline_chain_fingerprint")
             ),
+            "loader_fingerprint": data.get("loader_fingerprint"),
             "result_aggregation": (
                 data.get("result_aggregation")
                 or data.get("_path_result_aggregation")

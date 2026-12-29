@@ -460,35 +460,29 @@ class IBRSPLoader(DataLoader):
             except (ValueError, IndexError) as exc:
                 print(f"Warning: Error parsing vertex line: {line} - {exc}")
 
-        aisle_x_positions = sorted(
-            {
-                x
-                for x, _, node_type in vertices_coords.values()
-                if node_type == "pick_node"
-            }
-        )
+        # The intersections of an aisle lie beside its products. Routers expect both on one line.
+        # An arc between a product and an intersection never leaves the aisle, so it gives the offset.
+        offsets = {
+            vertices_coords[a][0] - vertices_coords[b][0]
+            for start, end, _ in arcs
+            for a, b in ((start, end), (end, start))
+            if vertices_coords[a][2] == "intersection"
+            and vertices_coords[b][2] == "pick_node"
+        }
+        if len(offsets) != 1:
+            raise ValueError(f"No common offset between intersections and products: {offsets}")
+        offset = offsets.pop()
 
-        def snap_to_nearest_aisle(x: float) -> float:
-            return min(
-                aisle_x_positions,
-                key=lambda aisle_x: abs(aisle_x - x),
-            )
+        aligned_coords = {
+            idx: (x - offset if node_type == "intersection" else x, y, node_type)
+            for idx, (x, y, node_type) in vertices_coords.items()
+        }
 
-        snapped_coords = {}
-
-        for idx, (x, y, node_type) in vertices_coords.items():
-            if node_type == "intersection":
-                snapped_coords[idx] = (
-                    snap_to_nearest_aisle(x),
-                    y,
-                    node_type,
-                )
-            else:
-                snapped_coords[idx] = (
-                    x,
-                    y,
-                    node_type,
-                )
+        vertex_at = {}
+        for idx, (x, y, _) in aligned_coords.items():
+            other = vertex_at.setdefault((x, y), idx)
+            if shortest_paths.get((other, idx), 0) > 0:
+                raise ValueError(f"Vertices {other} and {idx} share the position {(x, y)}")
 
         for article_id, location_id in sku_entries:
             x, y, _ = vertices_coords.get(location_id, (0, 0, ""))
@@ -509,5 +503,5 @@ class IBRSPLoader(DataLoader):
             "orders": order_entries,
             "arcs": arcs,
             "shortest_paths": shortest_paths,
-            "vertices_coords": snapped_coords,
+            "vertices_coords": aligned_coords,
         }

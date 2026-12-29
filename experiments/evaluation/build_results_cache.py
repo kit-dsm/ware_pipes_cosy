@@ -23,6 +23,10 @@ SETS_TO_LOAD = [
     "FoodmartDataTest"
 ]
 
+# The loader of these sets was corrected. Older results have no loader fingerprint and
+# belong to wrong distances (Kris) or to a wrong stock (Muter).
+SETS_WITH_CORRECTED_LOADER = {"MuterOencan", "KrisSmallDataCorrected", "KrisLargeData"}
+
 # During prototyping, missing instance sets only produce warnings.
 # For paper-final runs, set STRICT = True.
 STRICT = False
@@ -353,6 +357,17 @@ def postprocess(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def drop_results_of_wrong_loaders(df: pd.DataFrame) -> pd.DataFrame:
+    if "loader_fingerprint" in df.columns:
+        has_fingerprint = df["loader_fingerprint"].map(is_nonempty)
+    else:
+        has_fingerprint = pd.Series(False, index=df.index)
+
+    wrong = df["instance_set"].isin(SETS_WITH_CORRECTED_LOADER) & ~has_fingerprint
+    print(f"Dropped {wrong.sum()} results of loaders that were corrected")
+    return df[~wrong]
+
+
 def merge_results(df_old: pd.DataFrame, df_new: pd.DataFrame) -> pd.DataFrame:
     if df_old.empty:
         df = df_new.copy()
@@ -364,7 +379,8 @@ def merge_results(df_old: pd.DataFrame, df_new: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return df
 
-    df = postprocess(df)
+    # The restored benchmark cache brings old summaries back, so filter new rows too.
+    df = postprocess(drop_results_of_wrong_loaders(df))
 
     # New rows win over old cached rows with the same exact result identity.
     df = df.drop_duplicates(subset=["_result_identity"], keep="last")
