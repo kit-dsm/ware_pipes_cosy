@@ -313,6 +313,8 @@ class IBRSPLoader(DataLoader):
             while line is not None and line.startswith("//"):
                 line = next_line()
 
+            if line is None:
+                raise ValueError(f"{Path(filepath).name} is incomplete: it ends too early")
             return line
 
         skip_to_prefix("//NbLocations")
@@ -458,7 +460,9 @@ class IBRSPLoader(DataLoader):
                 vertices_coords[idx] = (x, y, node_type)
 
             except (ValueError, IndexError) as exc:
-                print(f"Warning: Error parsing vertex line: {line} - {exc}")
+                raise ValueError(f"{Path(filepath).name}: cannot read the vertex {line!r}") from exc
+
+        self._check_graph(Path(filepath).name, header, vertices_coords, shortest_paths)
 
         # The intersections of an aisle lie beside its products. Routers expect both on one line.
         # An arc between a product and an intersection never leaves the aisle, so it gives the offset.

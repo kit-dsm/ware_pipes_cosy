@@ -29,6 +29,7 @@ ID 0 QUANTITY 2
 NUM_ARTICLES_IN_ORDER : 2
 ID 0 QUANTITY 1
 ID 1 QUANTITY 2
+EOF
 """
 ONE_LOCATION = ["ID 0 AISLE 0 CELL 0 QUANTITY 1 LEFT_RIGHT_HAND_SIDE left",
                 "ID 1 AISLE 1 CELL 2 QUANTITY 9 LEFT_RIGHT_HAND_SIDE left"]
@@ -43,3 +44,17 @@ def test_stock_covers_the_orders_if_every_article_has_one_location(tmp_path, dep
     path.write_text(INSTANCE.format(depot=depot, skus="\n".join(skus)))
     storage = HesslerIrnichLoader(tmp_path).load(path).storage
     assert [(location.article_id, location.amount) for location in storage.locations] == stock
+
+
+def test_incomplete_files_raise_an_error(tmp_path):
+    path = tmp_path / "small.txt"
+    lines = INSTANCE.format(depot="bottom", skus="\n".join(ONE_LOCATION)).splitlines()
+    loader = HesslerIrnichLoader(tmp_path)
+    for i, line in enumerate(lines):
+        path.write_text("\n".join(lines[:i]))
+        with pytest.raises(ValueError, match="small.txt is incomplete"):
+            loader.load(path)
+        if line.startswith(("ID", "NUM_ARTICLES_IN_ORDER")) and "AISLE" not in line:
+            path.write_text("\n".join(lines[:i] + lines[i + 1:]))
+            with pytest.raises(ValueError, match="small.txt is incomplete"):
+                loader.load(path)
