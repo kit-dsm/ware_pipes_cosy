@@ -444,8 +444,11 @@ class CombinedIAR(AbstractPickerRouting):
         router: Routing = self._get_inited_router()
         routing_sols = []
         for order in orders:
-            pick_list = [pp for pp in order.order_positions]
-            routing_solution = router.solve(pick_list)
+            routing_solution = router.solve(list(order.order_positions))
+            # The router knows only the order positions, and these have no dates.
+            picked_order, = routing_solution.route.batch.orders
+            picked_order.order_date = order.order_date
+            picked_order.due_date = order.due_date
             routing_sols.append(routing_solution)
             router.reset_parameters()
         self.dump_output_pickle("routing_sol", routing_sols)
