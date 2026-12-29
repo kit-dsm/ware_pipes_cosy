@@ -377,6 +377,7 @@ class HesslerIrnichLoader(DataLoader):
 
     def _parse(self, filepath: str) -> Dict[str, Any]:
         lines = self._load_text(filepath, encoding="windows-1252")
+        self._check_complete(Path(filepath).name, lines)
 
         header: Dict[str, str] = {}
         articles: List[Dict[str, int]] = []
@@ -483,6 +484,25 @@ class HesslerIrnichLoader(DataLoader):
             "skus": sku_entries,
             "orders": order_entries,
         }
+
+    @staticmethod
+    def _check_complete(name: str, lines: List[str]) -> None:
+        """Every file ends with EOF and states how many lines and orders follow."""
+        if not lines or lines[-1] != "EOF":
+            raise ValueError(f"{name} is incomplete: the last line is not EOF")
+
+        n_orders = sum(line.startswith("NUM_ARTICLES_IN_ORDER") for line in lines)
+        for i, line in enumerate(lines):
+            key, _, stated = (part.strip() for part in line.partition(":"))
+            if key == "NUM_ORDERS":
+                found = n_orders
+            elif key in {"NUM_ARTICLES", "NUM_SKUS", "NUM_ARTICLES_IN_ORDER"}:
+                following = lines[i + 1:]
+                found = next(n for n, entry in enumerate(following) if not entry.startswith("ID"))
+            else:
+                continue
+            if found != int(stated):
+                raise ValueError(f"{name} is incomplete: {key} is {stated}, but the file has {found}")
 
     @staticmethod
     def _mirror_y(y: int, n_cells: int) -> int:

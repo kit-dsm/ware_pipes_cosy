@@ -77,3 +77,14 @@ def test_every_distance_is_the_one_in_the_file(tmp_path, aisles_with_products):
     position = {i: (x, y) for i, (x, y, _) in parsed["vertices_coords"].items()}
     loaded = {(a, b): matrix.at[position[a], position[b]] for a, b in expected}
     assert loaded == expected
+
+
+def test_incomplete_files_raise_an_error(tmp_path):
+    path = tmp_path / "instance.txt"
+    _write_instance(path, AISLES)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    first = next(i for i, line in enumerate(lines) if line.startswith("//Products"))
+    for i in range(first, len(lines)):
+        path.write_text("\n".join(lines[:i]), encoding="utf-8")
+        with pytest.raises(ValueError):
+            IBRSPLoader(tmp_path).load(path)

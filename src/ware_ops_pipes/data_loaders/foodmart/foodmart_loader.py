@@ -315,6 +315,8 @@ class FoodmartLoader(DataLoader):
             while line is not None and line.startswith("//"):
                 line = next_line()
 
+            if line is None:
+                raise ValueError(f"{Path(filepath).name} is incomplete: it ends too early")
             return line
 
         skip_to_prefix("//NbLocations")
@@ -455,7 +457,9 @@ class FoodmartLoader(DataLoader):
                 vertices_coords[idx] = (x, y, node_type)
 
             except (ValueError, IndexError) as exc:
-                print(f"Warning: Error parsing vertex line: {line} - {exc}")
+                raise ValueError(f"{Path(filepath).name}: cannot read the vertex {line!r}") from exc
+
+        self._check_graph(Path(filepath).name, header, vertices_coords, shortest_paths)
 
         for article_id, location_id in sku_entries:
             x, y, _ = vertices_coords.get(location_id, (0, 0, ""))
