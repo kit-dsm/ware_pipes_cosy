@@ -33,6 +33,14 @@ from ware_ops_algos.domain_models import (
 
 
 class IBRSPLoader(DataLoader):
+    """Reads the Kris instances.
+
+    The files have no stock. The loader assumes `ASSUMED_STOCK` pieces of every article at each of its
+    locations.
+    """
+
+    ASSUMED_STOCK = 1000
+
     def __init__(
         self,
         instances_dir: str | Path,
@@ -496,7 +504,7 @@ class IBRSPLoader(DataLoader):
                     x=x,
                     y=y,
                     article_id=article_id,
-                    amount=1000,
+                    amount=self.ASSUMED_STOCK,
                 )
             )
 

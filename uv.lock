@@ -2121,8 +2121,8 @@ wheels = [
 
 [[package]]
 name = "ware-ops-algos"
-version = "0.2.1"
-source = { git = "https://github.com/kit-dsm/ware_ops_algos.git?branch=main#651f32611d3cac2941de6eda750671fef3d3e479" }
+version = "0.4.0"
+source = { git = "https://github.com/kit-dsm/ware_ops_algos.git?branch=main#881fef0fde9fa4dba2a326a9c97160d0ffc934fc" }
 dependencies = [
     { name = "alns" },
     { name = "gurobipy" },

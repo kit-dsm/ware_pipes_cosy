@@ -442,6 +442,10 @@ class CombinedIAR(AbstractPickerRouting):
         orders_domain: OrdersDomain = load_pickle(self.input()["instance"]["orders"].path)
         orders = orders_domain.orders
         router: Routing = self._get_inited_router()
+        # Every order takes its goods from the stock, so that the next ones see only what is left.
+        stock = router.storage_locations.copy(
+            position.article_id for order in orders for position in order.order_positions)
+        router.storage_locations = stock
         routing_sols = []
         for order in orders:
             routing_solution = router.solve(list(order.order_positions))
@@ -449,6 +453,7 @@ class CombinedIAR(AbstractPickerRouting):
             picked_order, = routing_solution.route.batch.orders
             picked_order.order_date = order.order_date
             picked_order.due_date = order.due_date
+            stock.take(picked_order.pick_positions)
             routing_sols.append(routing_solution)
             router.reset_parameters()
         self.dump_output_pickle("routing_sol", routing_sols)
