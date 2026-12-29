@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -199,6 +200,14 @@ class HesslerIrnichLoader(DataLoader):
             else StorageType.SCATTERED
         )
 
+        # The batching instances state a stock of 1 for every article, whatever the orders need.
+        # The stock matters only if an article has several locations.
+        ordered = Counter()
+        if len({sku["article_id"] for sku in parsed["skus"]}) == len(parsed["skus"]):
+            for order_positions in parsed["orders"]:
+                for position in order_positions:
+                    ordered[position["article_id"]] += position["amount"]
+
         storage_raw = StorageLocations(
             tpe=storage_type,
             locations=[
@@ -206,7 +215,7 @@ class HesslerIrnichLoader(DataLoader):
                     x=sku["aisle"] + 1,
                     y=sku["cell"],
                     article_id=sku["article_id"],
-                    amount=sku["quantity"],
+                    amount=max(sku["quantity"], ordered[sku["article_id"]]),
                 )
                 for sku in parsed["skus"]
             ],
