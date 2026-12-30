@@ -1,17 +1,32 @@
 name: benchmark
 
+# One run per release of ware_ops_algos. The results go to the release "results-<version>" of this repository.
+run-name: benchmark ${{ github.event.client_payload.version || inputs.version }}
+
 on:
   repository_dispatch:
-    types: [algos-changed]
+    types: [algos-released]
 
   workflow_dispatch:
     inputs:
-      instance_set:
-        description: "Instance set to run"
+      version:
+        description: "Release of ware_ops_algos, for example v0.3.0"
         required: true
-        default: "FoodmartDataTest"
+        type: string
+
+      fresh:
+        description: "Compute everything new, without the cache"
+        required: true
+        default: false
+        type: boolean
+
+      instance_set:
+        description: "Instance set. Only a run with all sets and 100 instances is saved"
+        required: true
+        default: "all"
         type: choice
         options:
+          - all
           - FoodmartDataTest
           - FoodmartData
           - SPRP
@@ -22,37 +37,30 @@ on:
           - HennWaescherClassBased
           - KrisSmallDataCorrected
           - KrisLargeData
-          - all
 
       sample_size:
-        description: "Representative instances per set"
+        description: "Instances per set"
         required: true
-        default: "20"
+        default: "100"
         type: choice
         options:
           - "20"
           - "100"
-
-      update_cache:
-        description: "Upload updated Luigi cache"
-        required: true
-        default: false
-        type: boolean
-
-      deploy_site:
-        description: "Deploy benchmark website"
-        required: true
-        default: false
-        type: boolean
 
 permissions:
   contents: write
   pages: write
   id-token: write
 
+# A second run for the same version waits. Runs for different versions do not affect each other.
 concurrency:
-  group: benchmark-${{ github.ref }}
-  cancel-in-progress: true
+  group: benchmark-${{ github.event.client_payload.version || inputs.version }}
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ github.event.client_payload.version || inputs.version }}
+  SAMPLE_SIZE: ${{ inputs.sample_size || '100' }}
+  FRESH: ${{ inputs.fresh || false }}
 
 jobs:
   prepare:
@@ -62,6 +70,9 @@ jobs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       instance_sets: ${{ steps.matrix.outputs.instance_sets }}
       sample_id: ${{ steps.sample.outputs.id }}
+      algos_commit: ${{ steps.version.outputs.commit }}
+      save: ${{ steps.version.outputs.save }}
+      update_cache: ${{ steps.version.outputs.update_cache }}
 
     steps:
       - uses: actions/checkout@v4
@@ -72,16 +83,44 @@ jobs:
 
       - uses: astral-sh/setup-uv@v5
 
-      - name: Resolve the upstream algorithm revision once
+      - name: Pin the release of ware_ops_algos
+        id: version
         env:
-          ALGOS_SHA: ${{ github.event.client_payload.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INSTANCE_SET: ${{ inputs.instance_set || 'all' }}
         run: |
-          if [ -n "$ALGOS_SHA" ]; then
-            uv add --no-sync --rev "$ALGOS_SHA" \
-              "git+https://github.com/kit-dsm/ware_ops_algos.git"
-          else
-            uv lock --upgrade-package ware_ops_algos
+          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$VERSION' is not a version like v0.3.0"; exit 1
           fi
+          url=https://github.com/kit-dsm/ware_ops_algos.git
+          if ! git ls-remote --exit-code --tags "$url" "refs/tags/$VERSION"; then
+            echo "::error::ware_ops_algos has no release $VERSION"; exit 1
+          fi
+          uv add --no-sync --tag "$VERSION" "ware_ops_algos @ git+$url"
+          commit=$(sed -nE 's/.*ware_ops_algos\.git\?tag=[^#]*#([0-9a-f]{40}).*/\1/p' uv.lock | head -1)
+          test -n "$commit"
+
+          save=false
+          if [ "$INSTANCE_SET" = all ] && [ "$SAMPLE_SIZE" = 100 ]; then save=true; fi
+          if [ "$save" = true ] && gh release view "results-$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Results of $VERSION exist already. Delete the release results-$VERSION to replace them."; exit 1
+          fi
+
+          # Before 0.4.0, a fingerprint missed changes in helper functions, so the cache could give wrong results.
+          update_cache=$save
+          case "$VERSION" in
+            v0.[0-3].*)
+              update_cache=false
+              if [ "$FRESH" != true ]; then
+                echo "::error::$VERSION has to be computed with 'fresh'"; exit 1
+              fi ;;
+          esac
+
+          {
+            echo "commit=$commit"
+            echo "save=$save"
+            echo "update_cache=$update_cache"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Share the resolved lockfile with all jobs
         uses: actions/upload-artifact@v4
@@ -94,7 +133,7 @@ jobs:
           compression-level: 0
 
       - name: Ensure cache release exists
-        if: ${{ github.event_name == 'repository_dispatch' || inputs.update_cache }}
+        if: ${{ steps.version.outputs.update_cache == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -110,8 +149,7 @@ jobs:
 
       - id: matrix
         env:
-          INSTANCE_SET: ${{ github.event_name == 'workflow_dispatch' && inputs.instance_set || 'all' }}
-          SAMPLE_SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.sample_size || '100' }}
+          INSTANCE_SET: ${{ inputs.instance_set || 'all' }}
         run: |
           python - <<'PY'
           import json
@@ -210,6 +248,7 @@ jobs:
         run: uv sync --frozen --no-dev
 
       - name: Restore Luigi cache
+        if: ${{ env.FRESH != 'true' }}
         env:
           SET_NAME: ${{ matrix.set }}
           SHARD_INDEX: ${{ matrix.shard }}
@@ -239,7 +278,7 @@ jobs:
           RUNNER_KIND: ${{ matrix.runner }}
           BENCHMARK_SHARD_INDEX: ${{ matrix.shard }}
           BENCHMARK_SHARD_COUNT: ${{ matrix.shards }}
-          BENCHMARK_SAMPLE_SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.sample_size || '100' }}
+          BENCHMARK_SAMPLE_SIZE: ${{ env.SAMPLE_SIZE }}
           BENCHMARK_REQUIRE_SAMPLE_MANIFEST: "true"
           LUIGI_WORKERS: "2"
         run: |
@@ -267,6 +306,7 @@ jobs:
           esac
 
       - name: Pack updated Luigi cache shard
+        if: ${{ needs.prepare.outputs.update_cache == 'true' }}
         env:
           SET_NAME: ${{ matrix.set }}
           SHARD_INDEX: ${{ matrix.shard }}
@@ -285,7 +325,7 @@ jobs:
             -C experiments/output "${items[@]}"
 
       - name: Upload updated Luigi cache shard
-        if: ${{ github.event_name == 'repository_dispatch' || inputs.update_cache }}
+        if: ${{ needs.prepare.outputs.update_cache == 'true' }}
         env:
           SET_NAME: ${{ matrix.set }}
           SHARD_INDEX: ${{ matrix.shard }}
@@ -319,7 +359,7 @@ jobs:
           retention-days: 7
           compression-level: 0
 
-  build-site:
+  save-results:
     needs: [prepare, benchmark]
 
     runs-on: ubuntu-latest
@@ -344,24 +384,6 @@ jobs:
       - name: Install project
         run: uv sync --frozen --extra eval --no-dev
 
-      - name: Restore previously published result history
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir -p previous-results/download previous-results/extracted
-          gh release download benchmark-results \
-            --repo "$GITHUB_REPOSITORY" \
-            --pattern "benchmark-results.tar.gz" \
-            --dir previous-results/download \
-            --clobber || echo "no previous benchmark results"
-
-          if [ -f previous-results/download/benchmark-results.tar.gz ]; then
-            tar xzf previous-results/download/benchmark-results.tar.gz \
-              -C previous-results/extracted
-            cp previous-results/extracted/df_results.pkl \
-              experiments/evaluation/df_results.pkl
-          fi
-
       - name: Download output shards
         uses: actions/download-artifact@v4
         with:
@@ -373,45 +395,43 @@ jobs:
           mkdir -p experiments/output
           find run_outputs -name "output-*.tar.gz" -print -exec tar xzf {} -C experiments/output \;
 
-      - name: Build result dataframe
-        run: uv run python experiments/evaluation/build_results_cache.py
-
-      - name: Build website data
-        run: uv run python experiments/evaluation/website/build_site_data.py
-
-      - name: Pack benchmark result asset
+      - name: Build the results of this run
+        env:
+          ALGOS_COMMIT: ${{ needs.prepare.outputs.algos_commit }}
+          INSTANCE_SETS: ${{ needs.prepare.outputs.instance_sets }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          mkdir -p benchmark-results/data
-          
-          cp experiments/evaluation/df_results.pkl benchmark-results/df_results.pkl
-          cp -r experiments/evaluation/website/site/data/. benchmark-results/data/
-          cp experiments/benchmark_samples.json benchmark-results/benchmark_samples.json
-          
-          tar czf benchmark-results.tar.gz -C benchmark-results .
+          fresh=()
+          if [ "$FRESH" = true ]; then fresh=(--fresh); fi
+          uv run --no-sync python experiments/evaluation/build_results.py \
+            --version "$VERSION" \
+            --algos-commit "$ALGOS_COMMIT" \
+            --pipes-commit "$GITHUB_SHA" \
+            --instance-sets "$INSTANCE_SETS" \
+            --sample-size "$SAMPLE_SIZE" \
+            --output results "${fresh[@]}"
 
-      - name: Ensure result release exists
-        if: ${{ github.event_name == 'repository_dispatch' || inputs.deploy_site }}
+      - name: Keep the results in the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: results
+          path: results
+          retention-days: 30
+
+      - name: Save the results of this release
+        if: ${{ needs.prepare.outputs.save == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view benchmark-results --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-          gh release create benchmark-results \
+          gh release create "results-$VERSION" results/results.parquet results/run.json \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Benchmark results" \
-            --notes "Latest benchmark result data."
-
-      - name: Upload benchmark result asset
-        if: ${{ github.event_name == 'repository_dispatch' || inputs.deploy_site }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload benchmark-results \
-            benchmark-results.tar.gz \
-            --repo "$GITHUB_REPOSITORY" \
-            --clobber
+            --target "$GITHUB_SHA" \
+            --latest=false \
+            --title "Results of ware_ops_algos $VERSION" \
+            --notes "Benchmark results of ware_ops_algos $VERSION. run.json says how they were computed."
 
       - name: Prune superseded cache assets for completed sets
-        if: ${{ github.event_name == 'repository_dispatch' || inputs.update_cache }}
+        if: ${{ needs.prepare.outputs.update_cache == 'true' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -430,27 +450,7 @@ jobs:
             --instance-sets-json "$INSTANCE_SETS" \
             --missing-ok
 
-      - name: Upload Pages artifact
-        if: ${{ github.event_name == 'repository_dispatch' || inputs.deploy_site }}
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: experiments/evaluation/website/site
-
-  deploy-pages:
-    needs: build-site
-    if: ${{ github.event_name == 'repository_dispatch' || inputs.deploy_site }}
-
-    runs-on: ubuntu-latest
-
-    concurrency:
-      group: benchmark-pages
-      cancel-in-progress: true
-
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+  website:
+    needs: [prepare, save-results]
+    if: ${{ needs.prepare.outputs.save == 'true' }}
+    uses: ./.github/workflows/deploy-site.yaml

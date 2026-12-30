@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <title>ware_ops_algos benchmark dashboard</title>
-  <link rel="stylesheet" href="style.css?v=14" />
+  <link rel="stylesheet" href="style.css?v=17" />
 </head>
 
 <body>
@@ -35,15 +35,18 @@
       </label>
     </section>
 
+    <p id="releaseInfo" class="hint"></p>
+
     <section id="summaryCards" class="summary-cards"></section>
 
     <section class="panel">
-      <h2>Aggregated configuration results</h2>
+      <h2>Results of the pipelines</h2>
       <p class="hint">
-        Each row is one pipeline configuration aggregated over all instances in the selected instance set.
-        Click a row to inspect the instance-level results.
+        Each row is one pipeline over all instances of the selected set. The deviation is the mean distance to the best
+        pipeline of each instance. A pipeline that failed for some instances has no rank, and its means leave these
+        instances out. Click a row to see the instances.
       </p>
-      <div id="performanceChart"></div>
+      <div id="mainTable"></div>
     </section>
 
     <section id="detailPanel" class="panel" hidden>
@@ -61,6 +64,6 @@
     </span>
   </footer>
 
-  <script src="app.js?v=16"></script>
+  <script src="app.js?v=17"></script>
 </body>
 </html>

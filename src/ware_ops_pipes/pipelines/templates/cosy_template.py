@@ -690,6 +690,11 @@ class ResultAggregationDueDate(AbstractResultAggregation):
 
         df_jobs = self._scheduled_jobs_to_frame(scheduled_jobs)
         summary["makespan"] = float(df_jobs["end_time"].max())
+        # Setup, walking and picking of all tours, the objective of Briant et al. for the Kris instances.
+        setup_times = {picker.id: picker.tour_setup_time for picker in
+                       load_pickle(self.input()["instance"]["resources"].path).resources}
+        summary["total_time"] = float(
+            df_jobs["processing_time"].sum() + df_jobs["picker_id"].map(setup_times).sum())
         summary["picker_processing_time"] = {
             str(k): float(v) for k, v in df_jobs.groupby("picker_id")["processing_time"].sum().to_dict().items()
         }

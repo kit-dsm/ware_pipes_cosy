@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import shutil
 import time
 from abc import abstractmethod, ABC
 from typing import Tuple
@@ -51,7 +53,48 @@ from ware_ops_pipes.pipelines.subproblems.scheduling.edd_scheduling import EDDSc
 from ware_ops_pipes.pipelines.subproblems.scheduling.lpt_scheduling import LPTScheduler
 from ware_ops_pipes.pipelines.subproblems.scheduling.spt_scheduling import SPTScheduler
 from ware_ops_pipes.pipelines.templates import AlgorithmRunConfig, SingleOrderBatching, LayoutLoader
+from ware_ops_pipes.pipelines.templates.cosy_template import (
+    AbstractBatching,
+    AbstractItemAssignment,
+    AbstractPickerRouting,
+    AbstractScheduling,
+    traverse_pipeline,
+)
 from ware_ops_pipes.ranking.ranking import RankingEvaluator
+
+STAGES = {
+    "item_assignment": AbstractItemAssignment,
+    "batching": AbstractBatching,
+    "routing": AbstractPickerRouting,
+    "scheduling": AbstractScheduling,
+}
+
+
+def _error_file(task) -> Path:
+    name = hashlib.sha256(task.task_id.encode("utf-8")).hexdigest()[:16]
+    return Path(task.pipeline_params.output_folder) / "errors" / f"{name}.txt"
+
+
+@luigi.Task.event_handler(luigi.Event.FAILURE)
+def _save_error(task, exception):
+    """Luigi runs the tasks in other processes, so the error goes through a file."""
+    path = _error_file(task)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{type(exception).__name__}: {exception}", encoding="utf-8")
+
+
+def pipeline_result(pipeline) -> dict:
+    """The algorithms of a pipeline with its summary file, or with the error if it failed."""
+    tasks = traverse_pipeline([pipeline])
+    result = {
+        stage: next((type(task).__name__ for task in tasks if isinstance(task, base)), None)
+        for stage, base in STAGES.items()
+    }
+    summary = Path(pipeline.output()["summary"].path)
+    if summary.exists():
+        return {**result, "summary": summary.name, "error": None}
+    errors = [path.read_text(encoding="utf-8") for path in map(_error_file, tasks) if path.exists()]
+    return {**result, "summary": None, "error": errors[0] if errors else "stopped without a message"}
 
 class PipelineRunner(ABC):
     """Base class for running pipelines on warehouse instances"""
@@ -165,6 +208,8 @@ class PipelineRunner(ABC):
                 self.run_instance(instance_name, file_paths)
             except Exception as e:
                 failures.append((instance_name, e))
+                self._results_file(instance_name).write_text(
+                    json.dumps({"error": f"{type(e).__name__}: {e}"}), encoding="utf-8")
                 print(f"ERROR: processing {instance_name}: {e}")
                 if self.verbose:
                     import traceback
@@ -172,9 +217,9 @@ class PipelineRunner(ABC):
         self.save_runtimes()
         if failures:
             names = ", ".join(name for name, _ in failures)
-            raise RuntimeError(
-                f"{len(failures)}/{len(instances)} benchmark instances failed: {names}"
-            ) from failures[0][1]
+            print(f"{len(failures)}/{len(instances)} benchmark instances failed: {names}")
+            if len(failures) == len(instances):
+                raise RuntimeError("All benchmark instances failed") from failures[0][1]
 
     def _select_instances(self, instances):
         """Select the fixed benchmark cohort, then its deterministic CI shard."""
@@ -232,6 +277,11 @@ class PipelineRunner(ABC):
             )
         return instances[shard_index::shard_count]
 
+    def _results_file(self, instance_name: str) -> Path:
+        """The pipelines of this run, or the error if the instance failed before they were built."""
+        return (self.project_root / "experiments" / "output"
+                / self.instance_set_name / instance_name / "pipelines.json")
+
     def run_instance(self, instance_name: str, file_paths: list[Path]):
         """Run pipelines for a single instance"""
 
@@ -251,6 +301,10 @@ class PipelineRunner(ABC):
                 / self.instance_set_name / instance_name
         )
         output_folder.mkdir(parents=True, exist_ok=True)
+        # A restored cache can hold both of an earlier run.
+        results_file = self._results_file(instance_name)
+        results_file.unlink(missing_ok=True)
+        shutil.rmtree(output_folder / "errors", ignore_errors=True)
 
         # Get cache path for domain
         # cache_path = self.cache_dir / f"{instance_name}_domain.pkl"
@@ -296,14 +350,18 @@ class PipelineRunner(ABC):
                                                          'log_level': 'CRITICAL'
                                                          }))
             workers = max(1, int(os.environ.get("LUIGI_WORKERS", "2")))
-            result = luigi.build(
+            luigi.build(
                 pipelines,
                 local_scheduler=True,
                 workers=workers,
                 detailed_summary=True,
             )
-            if not result.scheduling_succeeded:
-                raise RuntimeError("Luigi did not schedule all benchmark tasks successfully")
+            results = [pipeline_result(pipeline) for pipeline in pipelines]
+            results_file.write_text(json.dumps(results, indent=2), encoding="utf-8")
+            failed = [result for result in results if result["error"]]
+            print(f"{len(failed)}/{len(results)} pipelines failed")
+            for result in failed:
+                print("FAILED:", *(result[stage] or "-" for stage in STAGES), "|", result["error"])
 
             self.create_ranking(instance_name, output_folder)
             # if self.cleanup:

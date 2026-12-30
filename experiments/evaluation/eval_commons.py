@@ -105,7 +105,8 @@ def create_summary_dataframe(summary_data: List[Dict]) -> pd.DataFrame:
                 data.get("result_aggregation")
                 or data.get("_path_result_aggregation")
             ),
-            "total_distance": data.get("tours_summary", {}).get("total_distance", 0),
+            "total_distance": data.get("tours_summary", {}).get("total_distance"),
+            "total_picking_time": data.get("total_time"),
             "makespan": data.get("makespan", None),
             "on_time_rate": data.get("on_time_rate", None),
             "avg_tardiness": data.get("avg_tardiness", None),
