@@ -1,19 +1,7 @@
-const DATA_VERSION = "16";
-
-const METRICS = [
-  "total_distance",
-  "total_cpu_time",
-  "makespan",
-  "on_time_rate",
-  "max_tardiness",
-  "avg_tardiness",
-  "avg_lateness",
-  "max_lateness",
-];
-
 const METRIC_LABELS = {
   total_distance: "Total distance",
   total_cpu_time: "CPU time",
+  total_picking_time: "Total picking time",
   makespan: "Makespan",
   on_time_rate: "On-time rate",
   max_tardiness: "Max tardiness",
@@ -22,43 +10,33 @@ const METRIC_LABELS = {
   max_lateness: "Max lateness",
 };
 
-let results = [];
-let pipelineInstances = [];
-let pipelineVariants = [];
-let overview = {};
+const HIGHER_IS_BETTER = new Set(["on_time_rate"]);
+const STAGE_LABELS = ["Item assignment", "Batching", "Routing", "Scheduling"];
+
+let releases = [];
+let built = "";
+let release = null;
+let data = null;
 
 const state = {
   page: 1,
   pageSize: 15,
-
   detailPage: 1,
   detailPageSize: 25,
-
-  selectedPipelineKey: null,
-  showVariantComparison: false,
+  pipeline: null,
 };
 
 function byId(id) {
   return document.getElementById(id);
 }
 
-function isFiniteNumber(value) {
-  return Number.isFinite(Number(value));
-}
-
 function fmt(value, digits = 3) {
-  if (!isFiniteNumber(value)) return "—";
-
-  return Number(value).toLocaleString(undefined, {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: digits,
-  });
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return value.toLocaleString("en-US", { maximumFractionDigits: digits });
 }
 
 function esc(value) {
-  if (value === null || value === undefined) return "";
-
-  return String(value)
+  return String(value ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -66,586 +44,287 @@ function esc(value) {
     .replaceAll("'", "&#039;");
 }
 
-function unique(values) {
-  return [...new Set(values.filter(value =>
-    value !== null && value !== undefined && value !== ""
-  ))];
+function mean(values) {
+  const known = values.filter(value => value !== null);
+  return known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : null;
 }
 
-function metricLabel(metric) {
-  return METRIC_LABELS[metric] || metric;
+function failedCell(error) {
+  return `<span class="failed" title="${esc(error)}">failed</span>`;
 }
 
-function displayInstanceName(value) {
-  if (value === null || value === undefined || value === "") return "—";
+/* Data */
 
-  return String(value)
-    .split(/[\\/]/)
-    .pop()
-    .replace(/\.(json|pkl|pickle|csv|txt)$/i, "");
+async function loadJson(path, version) {
+  const response = await fetch(`${path}?v=${encodeURIComponent(version)}`);
+  if (!response.ok) throw new Error(`Could not load ${path}: ${response.status}`);
+  return response.json();
 }
 
-function selectedInstanceSet() {
-  return byId("instanceSet").value;
+async function loadInstanceSet(version, instanceSet) {
+  const loaded = await loadJson(`data/${version}/${instanceSet}.json`, built);
+  loaded.errorOf = new Map(loaded.errors.map(([row, column, error]) => [`${row}|${column}`, error]));
+  return loaded;
 }
 
-function selectedMetric() {
-  return byId("metric").value;
+function bestPerInstance(metric) {
+  const pick = HIGHER_IS_BETTER.has(metric) ? Math.max : Math.min;
+  return data.instances.map((_, column) => {
+    const values = data.metrics[metric].map(row => row[column]).filter(value => value !== null);
+    return values.length ? pick(...values) : null;
+  });
 }
 
-function mainRowsForSelectedSet() {
-  const instanceSet = selectedInstanceSet();
-  return results.filter(row => row.instance_set === instanceSet);
+function deviation(value, reference, metric) {
+  if (value === null || reference === null) return null;
+  const difference = HIGHER_IS_BETTER.has(metric) ? reference - value : value - reference;
+  return difference === 0 ? 0 : difference / Math.max(Math.abs(reference), 1e-9) * 100;
 }
 
-function overviewForSelectedSet() {
-  const instanceSet = selectedInstanceSet();
-  return overview?.by_instance_set?.find(row => row.instance_set === instanceSet) || null;
-}
+function pipelineRows(metric) {
+  const best = bestPerInstance(metric);
+  const cpu = data.metrics.total_cpu_time;
 
-function availableMetrics(rows) {
-  return METRICS.filter(metric =>
-    rows.some(row =>
-      isFiniteNumber(row[metric]) || isFiniteNumber(row[`${metric}_gap_pct`])
-    )
+  const rows = data.pipelines.map((stages, index) => {
+    const values = data.metrics[metric][index];
+    const deviations = values.map((value, column) => deviation(value, best[column], metric));
+    return {
+      index,
+      stages,
+      value: mean(values),
+      deviation: mean(deviations),
+      best: deviations.filter(value => value === 0).length,
+      failed: data.instances.filter((_, column) => data.errorOf.has(`${index}|${column}`)).length,
+      cpu: mean(cpu[index]),
+    };
+  });
+
+  // The mean of a pipeline that failed for some instances leaves these out, so it gets no rank.
+  rows.sort((a, b) =>
+    a.failed - b.failed
+    || (a.deviation ?? Infinity) - (b.deviation ?? Infinity)
+    || b.best - a.best
+    || (a.cpu ?? Infinity) - (b.cpu ?? Infinity)
   );
-}
-
-function instanceCount(rows) {
-  const values = rows
-    .map(row => Number(row.n_instances))
-    .filter(Number.isFinite);
-
-  if (values.length > 0) return Math.max(...values);
-
-  const overviewRow = overviewForSelectedSet();
-  return isFiniteNumber(overviewRow?.n_instances)
-    ? Number(overviewRow.n_instances)
-    : 0;
-}
-
-function rawResultCount(rows) {
-  const values = rows
-    .map(row => Number(row.n_result_rows))
-    .filter(Number.isFinite);
-
-  if (values.length > 0) {
-    return values.reduce((sum, value) => sum + value, 0);
-  }
-
-  const overviewRow = overviewForSelectedSet();
-  return isFiniteNumber(overviewRow?.raw_result_rows)
-    ? Number(overviewRow.raw_result_rows)
-    : 0;
-}
-
-function initControls() {
-  const instanceSets = unique(results.map(row => row.instance_set)).sort();
-
-  byId("instanceSet").innerHTML = instanceSets
-    .map(value => `<option value="${esc(value)}">${esc(value)}</option>`)
-    .join("");
-
-  byId("instanceSet").addEventListener("change", () => {
-    state.page = 1;
-    state.detailPage = 1;
-    state.selectedPipelineKey = null;
-    state.showVariantComparison = false;
-    updateMetricOptions();
-    render();
-  });
-
-  byId("metric").addEventListener("change", () => {
-    state.page = 1;
-    state.detailPage = 1;
-    state.showVariantComparison = false;
-    render();
-  });
-
-  updateMetricOptions();
-}
-
-function updateMetricOptions() {
-  const rows = mainRowsForSelectedSet();
-  const metrics = availableMetrics(rows);
-  const metricSelect = byId("metric");
-  const previousMetric = metricSelect.value;
-
-  metricSelect.innerHTML = metrics
-    .map(metric => `<option value="${esc(metric)}">${esc(metricLabel(metric))}</option>`)
-    .join("");
-
-  if (metrics.includes(previousMetric)) {
-    metricSelect.value = previousMetric;
-  }
-}
-
-function renderSummaryCards() {
-  const rows = mainRowsForSelectedSet();
-
-  const cards = [
-    ["Instances", instanceCount(rows)],
-    ["Pipeline configurations", rows.length],
-    ["Raw result rows", rawResultCount(rows)],
-    ["Metrics", availableMetrics(rows).length],
-  ];
-
-  byId("summaryCards").innerHTML = cards.map(([label, value]) => `
-    <div class="summary-card">
-      <div class="summary-value">${Number(value).toLocaleString()}</div>
-      <div class="summary-label">${esc(label)}</div>
-    </div>
-  `).join("");
-
-  const scope = byId("reportScope");
-  if (scope) scope.textContent = selectedInstanceSet();
-}
-
-function rankedMainRows() {
-  const metric = selectedMetric();
-  const gapMetric = `${metric}_gap_pct`;
-  const bestMetric = `${metric}_best_count`;
-
-  const rows = mainRowsForSelectedSet()
-    .filter(row => isFiniteNumber(row[metric]) || isFiniteNumber(row[gapMetric]))
-    .map(row => ({
-      ...row,
-      _value: isFiniteNumber(row[metric]) ? Number(row[metric]) : null,
-      _gap: isFiniteNumber(row[gapMetric]) ? Number(row[gapMetric]) : Number.POSITIVE_INFINITY,
-      _best: isFiniteNumber(row[bestMetric]) ? Number(row[bestMetric]) : 0,
-    }));
-
-  rows.sort((a, b) => {
-    if (a._gap !== b._gap) return a._gap - b._gap;
-    if (b._best !== a._best) return b._best - a._best;
-
-    const aCpu = isFiniteNumber(a.total_cpu_time) ? Number(a.total_cpu_time) : Number.POSITIVE_INFINITY;
-    const bCpu = isFiniteNumber(b.total_cpu_time) ? Number(b.total_cpu_time) : Number.POSITIVE_INFINITY;
-    if (aCpu !== bCpu) return aCpu - bCpu;
-
-    return String(a.pipeline_label || "").localeCompare(String(b.pipeline_label || ""));
-  });
 
   let rank = 0;
-  let lastGap = null;
-
-  return rows.map(row => {
-    if (lastGap === null || Math.abs(row._gap - lastGap) > 1e-9) {
-      rank += 1;
-      lastGap = row._gap;
-    }
-
-    return { ...row, rank };
-  });
+  let last = null;
+  for (const row of rows) {
+    if (row.failed) continue;
+    if (last === null || Math.abs(row.deviation - last) > 1e-9) rank += 1;
+    last = row.deviation;
+    row.rank = rank;
+  }
+  return rows;
 }
 
-function renderMainTable() {
-  const metric = selectedMetric();
-  const rows = rankedMainRows();
-  const pageSize = state.pageSize;
-  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+/* Page */
 
-  state.page = Math.max(1, Math.min(state.page, pageCount));
-
-  const start = (state.page - 1) * pageSize;
-  const end = start + pageSize;
-  const pageRows = rows.slice(start, end);
-
-  byId("performanceChart").innerHTML = `
+function toolbar(prefix, total, page, pageSize, sizes, noun) {
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const start = (page - 1) * pageSize;
+  return `
     <div class="ranking-toolbar">
       <div class="ranking-count">
-        Showing ${rows.length === 0 ? 0 : start + 1}–${Math.min(end, rows.length)}
-        of ${rows.length} pipeline configurations
+        Showing ${total === 0 ? 0 : start + 1}–${Math.min(start + pageSize, total)} of ${total} ${noun}
       </div>
-
       <div class="ranking-controls">
         <label>
           Rows
-          <select id="rankingPageSize">
-            ${[10, 15, 25, 50, 100].map(size => `
-              <option value="${size}" ${size === pageSize ? "selected" : ""}>${size}</option>
-            `).join("")}
+          <select id="${prefix}Size">
+            ${sizes.map(size => `<option ${size === pageSize ? "selected" : ""}>${size}</option>`).join("")}
           </select>
         </label>
-
-        <button id="rankingPrev" ${state.page <= 1 ? "disabled" : ""}>Previous</button>
-        <span>Page ${state.page} / ${pageCount}</span>
-        <button id="rankingNext" ${state.page >= pageCount ? "disabled" : ""}>Next</button>
+        <button id="${prefix}Prev" ${page <= 1 ? "disabled" : ""}>Previous</button>
+        <span>Page ${page} / ${pageCount}</span>
+        <button id="${prefix}Next" ${page >= pageCount ? "disabled" : ""}>Next</button>
       </div>
-    </div>
+    </div>`;
+}
 
+function connectToolbar(prefix, pageKey, sizeKey, renderAgain) {
+  byId(`${prefix}Size`).addEventListener("change", event => {
+    state[sizeKey] = Number(event.target.value);
+    state[pageKey] = 1;
+    renderAgain();
+  });
+  byId(`${prefix}Prev`).addEventListener("click", () => { state[pageKey] -= 1; renderAgain(); });
+  byId(`${prefix}Next`).addEventListener("click", () => { state[pageKey] += 1; renderAgain(); });
+}
+
+function cards(entries) {
+  return entries.map(([label, value]) => `
+    <div class="summary-card">
+      <div class="summary-value">${value}</div>
+      <div class="summary-label">${esc(label)}</div>
+    </div>`).join("");
+}
+
+function renderRelease() {
+  byId("reportScope").textContent = `ware_ops_algos ${release.version}`;
+  const link = (repository, commit) =>
+    `<a href="https://github.com/kit-dsm/${repository}/commit/${esc(commit)}">${esc(commit.slice(0, 8))}</a>`;
+  byId("releaseInfo").innerHTML = `
+    Results of ware_ops_algos ${esc(release.version)} (${link("ware_ops_algos", release.ware_ops_algos)}),
+    computed on ${esc(release.date)} with ware_pipes_cosy ${link("ware_pipes_cosy", release.ware_pipes_cosy)}.
+    ${release.fresh ? "Everything was computed new." : "Unchanged parts and their times come from earlier runs."}`;
+}
+
+function renderSummaryCards() {
+  byId("summaryCards").innerHTML = cards([
+    ["Instances", fmt(data.instances.length)],
+    ["Pipelines", fmt(data.pipelines.length)],
+    ["Results", fmt(data.pipelines.length * data.instances.length - data.errors.length)],
+    ["Failed", fmt(data.errors.length)],
+  ]);
+}
+
+function renderMainTable() {
+  const metric = byId("metric").value;
+  const rows = pipelineRows(metric);
+  const start = (state.page - 1) * state.pageSize;
+  const n = data.instances.length;
+
+  byId("mainTable").innerHTML = `
+    ${toolbar("ranking", rows.length, state.page, state.pageSize, [10, 15, 25, 50, 100], "pipelines")}
     <div class="table-wrap">
       <table class="data-table main-table">
         <thead>
           <tr>
             <th class="num">Rank</th>
-            <th>Item assignment</th>
-            <th>Batching</th>
-            <th>Routing</th>
-            <th>Scheduling</th>
-            <th class="num">Mean ${esc(metricLabel(metric))}</th>
+            ${STAGE_LABELS.map(label => `<th>${label}</th>`).join("")}
+            <th class="num">Mean ${esc(METRIC_LABELS[metric])}</th>
             <th class="num">Deviation [%]</th>
             <th class="num">Best</th>
-            <th class="num">Instances</th>
+            <th class="num">Failed</th>
             <th class="num">CPU [s]</th>
           </tr>
         </thead>
         <tbody>
-          ${pageRows.map((row, index) => `
-            <tr
-              class="clickable-row ${row.pipeline_key === state.selectedPipelineKey ? "is-selected" : ""} ${row._gap <= 1e-9 ? "is-best" : ""}"
-              data-row-index="${index}"
-              title="Click to show instance-level results"
-            >
-              <td class="num">${row.rank}</td>
-              <td>${esc(row.item_assignment_algo || "—")}</td>
-              <td>${esc(row.batching_algo || "—")}</td>
-              <td>${esc(row.routing_algo || "—")}</td>
-              <td>${esc(row.scheduling_algo || "—")}</td>
-              <td class="num">${fmt(row._value)}</td>
-              <td class="num">${fmt(row._gap)}</td>
-              <td class="num">${Number(row._best || 0)} / ${Number(row.n_instances || 0)}</td>
-              <td class="num">${Number(row.n_instances || 0)}</td>
-              <td class="num">${fmt(row.total_cpu_time)}</td>
-            </tr>
-          `).join("")}
+          ${rows.slice(start, start + state.pageSize).map(row => `
+            <tr class="clickable-row ${row.index === state.pipeline ? "is-selected" : ""} ${row.rank === 1 ? "is-best" : ""}"
+                data-pipeline="${row.index}" title="Click to show the instances">
+              <td class="num">${row.rank ?? "—"}</td>
+              ${row.stages.map(stage => `<td title="${esc(stage)}">${esc(stage || "—")}</td>`).join("")}
+              <td class="num">${row.failed === n ? failedCell("Failed for all instances") : fmt(row.value)}</td>
+              <td class="num">${fmt(row.deviation)}</td>
+              <td class="num">${row.best} / ${n}</td>
+              <td class="num">${row.failed ? `<span class="failed">${row.failed} / ${n}</span>` : "0"}</td>
+              <td class="num">${fmt(row.cpu)}</td>
+            </tr>`).join("")}
         </tbody>
       </table>
-    </div>
-  `;
+    </div>`;
 
-  byId("rankingPageSize").addEventListener("change", event => {
-    state.pageSize = Number(event.target.value);
-    state.page = 1;
-    renderMainTable();
-  });
-
-  byId("rankingPrev").addEventListener("click", () => {
-    state.page -= 1;
-    renderMainTable();
-  });
-
-  byId("rankingNext").addEventListener("click", () => {
-    state.page += 1;
-    renderMainTable();
-  });
-
-  document.querySelectorAll(".clickable-row").forEach(rowElement => {
-    rowElement.addEventListener("click", () => {
-      const row = pageRows[Number(rowElement.dataset.rowIndex)];
-
-      state.selectedPipelineKey = row.pipeline_key;
+  connectToolbar("ranking", "page", "pageSize", renderMainTable);
+  document.querySelectorAll(".clickable-row").forEach(element => {
+    element.addEventListener("click", () => {
+      state.pipeline = Number(element.dataset.pipeline);
       state.detailPage = 1;
-      state.showVariantComparison = false;
-
       renderMainTable();
       renderDetailPanel();
     });
   });
 }
 
-function selectedMainRow() {
-  if (!state.selectedPipelineKey) return null;
-
-  return mainRowsForSelectedSet()
-    .find(row => row.pipeline_key === state.selectedPipelineKey) || null;
-}
-
-function selectedInstanceRows() {
-  const metric = selectedMetric();
-  const gapMetric = `${metric}_gap_pct`;
-
-  return pipelineInstances
-    .filter(row =>
-      row.instance_set === selectedInstanceSet() &&
-      row.pipeline_key === state.selectedPipelineKey
-    )
-    .map(row => ({
-      ...row,
-      _value: isFiniteNumber(row[metric]) ? Number(row[metric]) : null,
-      _gap: isFiniteNumber(row[gapMetric]) ? Number(row[gapMetric]) : Number.POSITIVE_INFINITY,
-      _isBest: Boolean(row[`${metric}_is_best`]),
-    }))
-    .sort((a, b) => {
-      if (a._gap !== b._gap) return a._gap - b._gap;
-      return String(a.instance_name || "").localeCompare(String(b.instance_name || ""));
-    });
-}
-
-function selectedVariantRows() {
-  const metric = selectedMetric();
-  const gapMetric = `${metric}_gap_pct`;
-  const bestMetric = `${metric}_best_count`;
-
-  return pipelineVariants
-    .filter(row =>
-      row.instance_set === selectedInstanceSet() &&
-      row.pipeline_key === state.selectedPipelineKey
-    )
-    .map(row => ({
-      ...row,
-      _value: isFiniteNumber(row[metric]) ? Number(row[metric]) : null,
-      _gap: isFiniteNumber(row[gapMetric]) ? Number(row[gapMetric]) : Number.POSITIVE_INFINITY,
-      _best: isFiniteNumber(row[bestMetric]) ? Number(row[bestMetric]) : 0,
-    }))
-    .sort((a, b) => {
-      if (a._gap !== b._gap) return a._gap - b._gap;
-      if (b._best !== a._best) return b._best - a._best;
-      return String(a.pipeline_version_label || "").localeCompare(String(b.pipeline_version_label || ""));
-    });
-}
-
-function detailPageRows(instanceRows) {
-  const pageSize = state.detailPageSize;
-  const pageCount = Math.max(1, Math.ceil(instanceRows.length / pageSize));
-
-  state.detailPage = Math.max(1, Math.min(state.detailPage, pageCount));
-
-  const start = (state.detailPage - 1) * pageSize;
-  const end = start + pageSize;
-
-  return {
-    pageRows: instanceRows.slice(start, end),
-    pageCount,
-    start,
-    end,
-  };
-}
-
 function renderDetailPanel() {
-  const detailPanel = byId("detailPanel");
-  const detailContent = byId("detailContent");
+  const panel = byId("detailPanel");
+  panel.hidden = state.pipeline === null;
+  if (panel.hidden) return;
 
-  if (!state.selectedPipelineKey) {
-    detailPanel.hidden = true;
-    detailContent.innerHTML = "";
-    return;
-  }
+  const metric = byId("metric").value;
+  const index = state.pipeline;
+  const best = bestPerInstance(metric);
+  const rows = data.instances.map((instance, column) => {
+    const value = data.metrics[metric][index][column];
+    return {
+      instance,
+      value,
+      deviation: deviation(value, best[column], metric),
+      cpu: data.metrics.total_cpu_time[index][column],
+      error: data.errorOf.get(`${index}|${column}`),
+    };
+  });
+  rows.sort((a, b) =>
+    Boolean(b.error) - Boolean(a.error)
+    || (b.deviation ?? 0) - (a.deviation ?? 0)
+    || a.instance.localeCompare(b.instance)
+  );
+  const start = (state.detailPage - 1) * state.detailPageSize;
 
-  const mainRow = selectedMainRow();
-  if (!mainRow) {
-    detailPanel.hidden = true;
-    detailContent.innerHTML = "";
-    return;
-  }
-
-  const metric = selectedMetric();
-  const label = metricLabel(metric);
-
-  const value = isFiniteNumber(mainRow[metric]) ? Number(mainRow[metric]) : null;
-  const gap = isFiniteNumber(mainRow[`${metric}_gap_pct`]) ? Number(mainRow[`${metric}_gap_pct`]) : null;
-  const bestCount = isFiniteNumber(mainRow[`${metric}_best_count`]) ? Number(mainRow[`${metric}_best_count`]) : 0;
-
-  const instanceRows = selectedInstanceRows();
-  const variantRows = selectedVariantRows();
-
-  const {
-    pageRows: instancePageRows,
-    pageCount: detailPageCount,
-    start: detailStart,
-    end: detailEnd,
-  } = detailPageRows(instanceRows);
-
-  detailPanel.hidden = false;
-
-  detailContent.innerHTML = `
+  byId("detailContent").innerHTML = `
     <div class="detail-header">
       <div>
-        <h2>Pipeline-level results</h2>
-        <p class="hint">
-          ${esc(mainRow.pipeline_label || "unknown pipeline")} over all instances in ${esc(selectedInstanceSet())}.
-        </p>
+        <h2>${esc(data.pipelines[index].filter(Boolean).join(" · "))}</h2>
+        <p class="hint">Results on every instance of ${esc(byId("instanceSet").value)}.</p>
       </div>
-
       <button id="closeDetail">Close details</button>
     </div>
-
-    <div class="detail-summary">
-      <div class="summary-card">
-        <div class="summary-value">${fmt(value)}</div>
-        <div class="summary-label">Mean ${esc(label)}</div>
-      </div>
-
-      <div class="summary-card">
-        <div class="summary-value">${fmt(gap)}</div>
-        <div class="summary-label">Mean deviation [%]</div>
-      </div>
-
-      <div class="summary-card">
-        <div class="summary-value">${bestCount} / ${Number(mainRow.n_instances || 0)}</div>
-        <div class="summary-label">Best instances</div>
-      </div>
-
-      <div class="summary-card">
-        <div class="summary-value">${fmt(mainRow.total_cpu_time)}</div>
-        <div class="summary-label">Mean CPU [s]</div>
-      </div>
-    </div>
-
-    <h3>Instance-level results</h3>
-    <p class="hint">
-      Each row shows how this pipeline configuration performed on one instance for the selected metric.
-    </p>
-
-    <div class="ranking-toolbar">
-      <div class="ranking-count">
-        Showing ${instanceRows.length === 0 ? 0 : detailStart + 1}–${Math.min(detailEnd, instanceRows.length)}
-        of ${instanceRows.length} instances
-      </div>
-
-      <div class="ranking-controls">
-        <label>
-          Rows
-          <select id="detailPageSize">
-            ${[25, 50, 100, 250, 500].map(size => `
-              <option value="${size}" ${size === state.detailPageSize ? "selected" : ""}>${size}</option>
-            `).join("")}
-          </select>
-        </label>
-
-        <button id="detailPrev" ${state.detailPage <= 1 ? "disabled" : ""}>Previous</button>
-        <span>Page ${state.detailPage} / ${detailPageCount}</span>
-        <button id="detailNext" ${state.detailPage >= detailPageCount ? "disabled" : ""}>Next</button>
-      </div>
-    </div>
-
+    ${toolbar("detail", rows.length, state.detailPage, state.detailPageSize, [25, 50, 100], "instances")}
     <div class="table-wrap">
       <table class="data-table instance-table">
         <thead>
           <tr>
             <th>Instance</th>
-            <th class="num">${esc(label)}</th>
+            <th class="num">${esc(METRIC_LABELS[metric])}</th>
             <th class="num">Deviation [%]</th>
-            <th class="num">Best</th>
             <th class="num">CPU [s]</th>
           </tr>
         </thead>
         <tbody>
-          ${instancePageRows.map(row => `
-            <tr class="${row._isBest ? "is-best" : ""}">
-              <td>
-                <span class="instance-name" title="${esc(row.instance_name || "")}">
-                  ${esc(displayInstanceName(row.instance_name))}
-                </span>
-              </td>
-              <td class="num">${fmt(row._value)}</td>
-              <td class="num">${fmt(row._gap)}</td>
-              <td class="num">${row._isBest ? "yes" : "no"}</td>
-              <td class="num">${fmt(row.total_cpu_time)}</td>
-            </tr>
-          `).join("")}
+          ${rows.slice(start, start + state.detailPageSize).map(row => `
+            <tr class="${row.deviation === 0 ? "is-best" : ""}">
+              <td class="instance-name" title="${esc(row.instance)}">${esc(row.instance)}</td>
+              <td class="num">${row.error ? failedCell(row.error) : fmt(row.value)}</td>
+              <td class="num">${fmt(row.deviation)}</td>
+              <td class="num">${fmt(row.cpu)}</td>
+            </tr>${row.error ? `<tr class="error-row"><td colspan="4">${esc(row.error)}</td></tr>` : ""}`).join("")}
         </tbody>
       </table>
-    </div>
+    </div>`;
 
-    <div class="detail-actions">
-      <button id="toggleVariants">
-        ${state.showVariantComparison ? "Hide configuration variants" : "Show configuration variants"}
-      </button>
-    </div>
-
-    <div id="variantComparison" ${state.showVariantComparison ? "" : "hidden"}>
-      <h3>Configuration variant comparison</h3>
-      <p class="hint">
-        Each row is one concrete variant of the selected pipeline configuration aggregated over the selected instance set.
-      </p>
-
-      <div class="table-wrap">
-        <table class="data-table variant-table">
-          <thead>
-            <tr>
-              <th>Variant</th>
-              <th class="num">Mean ${esc(label)}</th>
-              <th class="num">Deviation [%]</th>
-              <th class="num">Best</th>
-              <th class="num">Instances</th>
-              <th class="num">CPU [s]</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${variantRows.map(row => `
-              <tr class="${row._gap <= 1e-9 ? "is-best" : ""}">
-                <td>
-                  <span class="variant-label" title="${esc(row.pipeline_version_key || "")}">
-                    ${esc(row.pipeline_version_label || "unknown variant")}
-                  </span>
-                </td>
-                <td class="num">${fmt(row._value)}</td>
-                <td class="num">${fmt(row._gap)}</td>
-                <td class="num">${Number(row._best || 0)} / ${Number(row.n_instances || 0)}</td>
-                <td class="num">${Number(row.n_instances || 0)}</td>
-                <td class="num">${fmt(row.total_cpu_time)}</td>
-              </tr>
-            `).join("")}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  `;
-
+  connectToolbar("detail", "detailPage", "detailPageSize", renderDetailPanel);
   byId("closeDetail").addEventListener("click", () => {
-    state.selectedPipelineKey = null;
-    state.detailPage = 1;
-    state.showVariantComparison = false;
-    render();
-  });
-
-  byId("detailPageSize").addEventListener("change", event => {
-    state.detailPageSize = Number(event.target.value);
-    state.detailPage = 1;
-    renderDetailPanel();
-  });
-
-  byId("detailPrev").addEventListener("click", () => {
-    state.detailPage -= 1;
-    renderDetailPanel();
-  });
-
-  byId("detailNext").addEventListener("click", () => {
-    state.detailPage += 1;
-    renderDetailPanel();
-  });
-
-  byId("toggleVariants").addEventListener("click", () => {
-    state.showVariantComparison = !state.showVariantComparison;
+    state.pipeline = null;
+    renderMainTable();
     renderDetailPanel();
   });
 }
 
 function render() {
+  state.page = 1;
+  state.detailPage = 1;
+  renderRelease();
   renderSummaryCards();
   renderMainTable();
   renderDetailPanel();
 }
 
-async function loadJson(path) {
-  const response = await fetch(`${path}?v=${DATA_VERSION}`);
-
-  if (!response.ok) {
-    throw new Error(`Could not load ${path}: ${response.status}`);
-  }
-
-  return response.json();
+function options(select, values, label = value => value) {
+  const previous = select.value;
+  select.innerHTML = values.map(value => `<option value="${esc(value)}">${esc(label(value))}</option>`).join("");
+  if (values.includes(previous)) select.value = previous;
 }
 
-async function main() {
-  [
-    results,
-    pipelineInstances,
-    pipelineVariants,
-    overview,
-  ] = await Promise.all([
-    loadJson("data/results.json"),
-    loadJson("data/pipeline_instances.json"),
-    loadJson("data/pipeline_versions.json"),
-    loadJson("data/overview.json"),
-  ]);
-
-  initControls();
+async function showInstanceSet() {
+  data = await loadInstanceSet(release.version, byId("instanceSet").value);
+  state.pipeline = null;
+  options(byId("metric"), Object.keys(data.metrics), metric => METRIC_LABELS[metric]);
   render();
 }
 
-main().catch(error => {
+function showError(error) {
   console.error(error);
-  document.body.innerHTML = `<pre>${esc(error.stack || error)}</pre>`;
-});
+  document.querySelector("main").innerHTML = `<pre>${esc(error.stack || error)}</pre>`;
+}
+
+async function main() {
+  ({ built, releases } = await loadJson("data/releases.json", Date.now()));
+  release = releases[0];
+  options(byId("instanceSet"), Object.keys(release.counts).sort());
+  byId("instanceSet").addEventListener("change", () => showInstanceSet().catch(showError));
+  byId("metric").addEventListener("change", render);
+  await showInstanceSet();
+}
+
+main().catch(showError);

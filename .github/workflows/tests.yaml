@@ -20,6 +20,6 @@ jobs:
         with:
           enable-cache: true
       - name: Install project
-        run: uv sync --locked --extra dev
+        run: uv sync --locked --extra dev --extra eval
       - name: Run tests
-        run: uv run --locked --extra dev pytest -q -ra
+        run: uv run --locked --extra dev --extra eval pytest -q -ra

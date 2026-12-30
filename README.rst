@@ -154,36 +154,34 @@ intentionally changed:
    uv run python experiments/benchmark_sampling.py \
      --output experiments/benchmark_samples.json
 
-After committing and pushing the workflow and cohort, run a small publication
-check first:
+A published release of ``ware_ops_algos`` starts the benchmark for this version. To start it by hand:
 
 .. code-block:: bash
 
-   gh workflow run run_bench_on_change.yml --ref main \
-     -f instance_set=FoodmartDataTest \
-     -f sample_size=20 \
-     -f update_cache=true \
-     -f deploy_site=true
-   gh run watch
+   gh workflow run benchmark.yaml -f version=v0.4.0 -f fresh=true
 
-Then publish the standard production cohort:
+``fresh`` computes everything new. Without it, parts that did not change come from the cache, with the computing
+times of the run that computed them. Versions before 0.4.0 always need ``fresh``.
+
+A run with all sets and 100 instances saves its results in the release ``results-<version>`` of this repository and
+updates the website. Other runs keep them only as an artifact of the run, which is useful for a test:
 
 .. code-block:: bash
 
-   gh workflow run run_bench_on_change.yml --ref main \
-     -f instance_set=all \
-     -f sample_size=100 \
-     -f update_cache=true \
-     -f deploy_site=true
-   gh run watch
+   gh workflow run benchmark.yaml -f version=v0.4.0 -f instance_set=FoodmartDataTest -f sample_size=20
 
-The collector restores the previously published result dataframe before
-merging new rows, so publishing one set does not remove results for other sets.
-Cache assets are keyed by the cohort-file hash. After all selected shards
-succeed, superseded assets are removed only for those completed sets, including
-the corresponding assets from the legacy ``cache`` release. The rolling
-``benchmark-results.tar.gz`` asset is replaced only after the result dataframe
-and website data have both been built successfully.
+=====================  ==========================================================================
+File                   Content
+=====================  ==========================================================================
+``results.parquet``    One row per instance and pipeline
+``run.json``           Commits of both repositories, instances, date, and if everything was new
+=====================  ==========================================================================
+
+A pipeline that fails does not stop the others. It has an error and no values in ``results.parquet``, and the website
+shows "failed". Results of a version are never replaced: delete its release first to compute it again.
+
+The release ``benchmark-results`` holds the results from before this was introduced. They mix versions and are not on
+the website.
 
 Citation
 ========

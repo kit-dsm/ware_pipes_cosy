@@ -26,6 +26,7 @@ eval = [
     "jupyter",
     "tqdm",
     "orjson",
+    "pyarrow",
     "seaborn",
     "jinja2"
 ]

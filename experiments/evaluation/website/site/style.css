@@ -7,6 +7,7 @@
   --soft-border: #eef0f3;
   --accent: #16a34a;
   --selected: #2563eb;
+  --failed: #b91c1c;
 }
 
 * {
@@ -278,7 +279,7 @@ button:disabled {
   background: #f9fafb;
 }
 
-.num {
+.data-table .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -367,84 +368,24 @@ button:disabled {
   min-width: 760px;
 }
 
-.instance-table th:nth-child(1),
-.instance-table td:nth-child(1) {
-  width: 52%;
-}
-
-.instance-table th:nth-child(2),
-.instance-table td:nth-child(2) {
-  width: 15%;
-}
-
-.instance-table th:nth-child(3),
-.instance-table td:nth-child(3) {
-  width: 13%;
-}
-
-.instance-table th:nth-child(4),
-.instance-table td:nth-child(4) {
-  width: 10%;
-}
-
-.instance-table th:nth-child(5),
-.instance-table td:nth-child(5) {
-  width: 10%;
+.instance-table th:nth-child(1) {
+  width: 46%;
 }
 
 .instance-name {
-  display: block;
-  width: 100%;
   font-weight: 650;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-/* Configuration-variant table */
+/* Failed pipelines */
 
-.variant-table {
-  min-width: 900px;
+.failed {
+  color: var(--failed);
+  font-weight: 650;
 }
 
-.variant-table th:nth-child(1),
-.variant-table td:nth-child(1) {
-  width: 58%;
-}
-
-.variant-table th:nth-child(2),
-.variant-table td:nth-child(2) {
-  width: 14%;
-}
-
-.variant-table th:nth-child(3),
-.variant-table td:nth-child(3) {
-  width: 11%;
-}
-
-.variant-table th:nth-child(4),
-.variant-table td:nth-child(4) {
-  width: 8%;
-}
-
-.variant-table th:nth-child(5),
-.variant-table td:nth-child(5) {
-  width: 5%;
-}
-
-.variant-table th:nth-child(6),
-.variant-table td:nth-child(6) {
-  width: 4%;
-}
-
-.variant-label {
-  display: block;
-  width: 100%;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.error-row td {
+  color: var(--muted);
+  white-space: normal;
 }
 
 /* Detail panel */
