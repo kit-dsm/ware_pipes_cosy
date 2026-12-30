@@ -3,7 +3,8 @@
 Reads ``<releases>/<version>/results.parquet`` and ``run.json``, as built by ``build_results.py``. Writes
 
 - ``releases.json``: the runs, newest release first,
-- ``<version>/<instance set>.json``: the values of all pipelines (rows) on all instances (columns).
+- ``<version>/<instance set>.json``: the values of all pipelines (rows) on all instances (columns), and the
+  published values of the instances.
 """
 
 import argparse
@@ -14,6 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 SITE_DATA_DIR = Path(__file__).resolve().parent / "site" / "data"
+PUBLISHED_VALUES = Path(__file__).resolve().parents[1] / "published_values.csv"
 STAGES = ["item_assignment", "batching", "routing", "scheduling"]
 METRICS = [
     "total_distance",
@@ -30,6 +32,21 @@ METRICS = [
 
 def version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.removeprefix("v").split("."))
+
+
+def published_data(published: pd.DataFrame, instance_set: str, instances: list[str]) -> dict | None:
+    """The published values of an instance set, null for instances without one."""
+    rows = published[published["instance_set"] == instance_set].set_index("instance_name")
+    if rows.empty:
+        return None
+    return {
+        # Briant et al. minimise the total time, and all orders have to be on time.
+        "metric": "total_picking_time" if instance_set.startswith("Kris") else "total_distance",
+        "on_time_only": instance_set.startswith("Kris"),
+        "source": " and ".join(sorted(rows["source"].unique())),
+        "values": [float(rows["value"][name]) if name in rows.index else None for name in instances],
+        "optimal": [bool(rows["optimal"][name]) if name in rows.index else False for name in instances],
+    }
 
 
 def instance_set_data(df: pd.DataFrame, instances: list[str]) -> dict:
@@ -69,14 +86,16 @@ def main() -> None:
     parser.add_argument("releases", type=Path)
     args = parser.parse_args()
 
+    published = pd.read_csv(PUBLISHED_VALUES, encoding="utf-8")
     runs = []
     for folder in sorted(args.releases.iterdir(), key=lambda path: version_key(path.name), reverse=True):
         run = json.loads((folder / "run.json").read_text(encoding="utf-8"))
         instances = run.pop("instances")
         df = pd.read_parquet(folder / "results.parquet")
         for instance_set, rows in df.groupby("instance_set"):
-            write_json(SITE_DATA_DIR / folder.name / f"{instance_set}.json",
-                       instance_set_data(rows, instances[instance_set]))
+            data = instance_set_data(rows, instances[instance_set])
+            data["published"] = published_data(published, instance_set, instances[instance_set])
+            write_json(SITE_DATA_DIR / folder.name / f"{instance_set}.json", data)
         runs.append(run)
         print(f"{folder.name}: {len(df)} results, {df['failed'].sum()} failed")
     if not runs:

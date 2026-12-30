@@ -180,6 +180,11 @@ File                   Content
 A pipeline that fails does not stop the others. It has an error and no values in ``results.parquet``, and the website
 shows "failed". Results of a version are never replaced: delete its release first to compute it again.
 
+The website shows one release or compares two. The address holds the selection, for example
+``?release=v0.3.0&compare=v0.2.1``. The deviation from published values uses
+``experiments/evaluation/published_values.csv``, written by ``build_published_values.py`` from the reference values
+of ``ware_ops_pipes``.
+
 The release ``benchmark-results`` holds the results from before this was introduced. They mix versions and are not on
 the website.
 
