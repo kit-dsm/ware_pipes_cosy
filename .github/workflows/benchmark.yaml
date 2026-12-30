@@ -425,7 +425,6 @@ jobs:
         run: |
           gh release create "results-$VERSION" results/results.parquet results/run.json \
             --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
             --latest=false \
             --title "Results of ware_ops_algos $VERSION" \
             --notes "Benchmark results of ware_ops_algos $VERSION. run.json says how they were computed."
