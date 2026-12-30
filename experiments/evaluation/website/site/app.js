@@ -1,7 +1,7 @@
 const METRIC_LABELS = {
   total_distance: "Total distance",
   total_cpu_time: "CPU time",
-  total_picking_time: "Total picking time",
+  total_picking_time: "Total picking time with setup",
   makespan: "Makespan",
   on_time_rate: "On-time rate",
   max_tardiness: "Max tardiness",
