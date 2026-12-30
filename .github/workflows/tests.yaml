@@ -23,3 +23,5 @@ jobs:
         run: uv sync --locked --extra dev --extra eval
       - name: Run tests
         run: uv run --locked --extra dev --extra eval pytest -q -ra
+      - name: Run tests of the website
+        run: node --test tests/results.test.mjs
